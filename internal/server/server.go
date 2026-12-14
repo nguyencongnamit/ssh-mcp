@@ -491,7 +491,7 @@ func (s *Server) sandboxExec(ctx context.Context, req *mcp.CallToolRequest, in S
 // Handler returns the authenticated MCP endpoint (mount it at /mcp).
 func (s *Server) Handler(verify auth.TokenVerifier, opts *auth.RequireBearerTokenOptions) http.Handler {
 	ms := s.MCPServer()
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return ms }, nil)
+	h := jsonRPCErrors(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return ms }, nil))
 	authed := auth.RequireBearerToken(verify, opts)(h)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)

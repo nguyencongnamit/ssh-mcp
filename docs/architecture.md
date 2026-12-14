@@ -34,7 +34,11 @@ No tool sends a raw command string to a target.
    `permit-*` extensions, `source-address` pinned, and the effective path
    policy embedded as the `ssh-mcp-paths@ssh-mcp` extension.
 6. **Transport.** SSH over AWS SSM `AWS-StartSSHSession` (no inbound port 22),
-   or direct SSH for non-AWS hosts.
+   or direct SSH for non-AWS hosts. Each live call opens one SSM session and
+   ends it when the call finishes or times out: the CLI and
+   `session-manager-plugin` share a process group that is terminated, and the
+   session is closed with `ssm:TerminateSession`. Calls within one MCP
+   session may run in parallel; each needs its own JSON-RPC id.
 7. **On the target.** sshd's `Match User` block forces the helper again.
    The helper refuses to run as root, re-verifies the certificate's CA from
    `SSH_USER_AUTH`, intersects the signed path policy with the host's own

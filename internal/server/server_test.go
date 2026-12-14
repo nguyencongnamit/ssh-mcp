@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,13 +27,22 @@ type fakeLive struct {
 	mu    sync.Mutex
 	calls []protocol.Request
 	out   string
+	delay time.Duration // simulated host round trip
 }
 
-func (f *fakeLive) Exec(_ context.Context, _ inventory.Host, keyID string, req protocol.Request) (*live.Result, error) {
+func (f *fakeLive) Exec(ctx context.Context, _ inventory.Host, keyID string, req protocol.Request) (*live.Result, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, req)
-	return &live.Result{Output: f.out}, nil
+	out, delay := f.out, f.delay
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &live.Result{Output: out}, nil
 }
 
 func (f *fakeLive) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
