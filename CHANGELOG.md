@@ -6,6 +6,20 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Collector tools: `packages` (dpkg/rpm, TSV), `sshd_effective` (`sshd -T`),
+  `authorized_keys` (type, bits, SHA256 fingerprint, comment and options per
+  key, never key material), `auth_summary` (accepted and failed logins, top
+  sources, sudo, account changes for a window of up to 31 days, parsed in the
+  helper from auth.log/secure and gzipped rotations, or the journal) and
+  `reboot_required` (reboot-required flag and packages, running vs newest
+  installed kernel). `tools: ["*"]` policies include them.
+- Opt-in root report service (`ROOT_REPORTS=1`, `ssh-mcp-helper
+  --root-reports`): a socket-activated unit only agent-ro can reach that
+  answers `sshd_effective` and `authorized_keys` where agent-ro cannot, with
+  only `CAP_DAC_READ_SEARCH`, no network and a read-only filesystem. Without
+  it, `sshd_effective` answers "unavailable" instead of failing.
+
 ## [0.2.0-rc.1] - 2026-11-03
 
 Release candidate. Not yet run on a production fleet; v0.2.0 waits for a

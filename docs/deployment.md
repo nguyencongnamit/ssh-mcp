@@ -97,6 +97,14 @@ For `docker_ps` / `docker_logs`, add `DOCKER_PROXY=1` and keep
 the `ssh-mcp-docker` user (in the `docker` group) and a socket only `agent-ro`
 can open. See [tools](tools.md#docker-tools).
 
+For `sshd_effective` and `authorized_keys` on hosts where `agent-ro` cannot
+answer them (almost all: `sshd -T` needs the root-only host keys, and home
+directories are private), add `ROOT_REPORTS=1` and keep
+`ssh-mcp-reports.socket` and `.service` next to the script. It installs a
+socket-activated root report service that answers those two fixed reports
+only. See [tools](tools.md#root-reports). Without it both tools still answer:
+"unavailable" and agent-ro's partial view respectively.
+
 Remove with `deploy/remove-target.sh`; untagging alone cuts access at the IAM
 layer.
 

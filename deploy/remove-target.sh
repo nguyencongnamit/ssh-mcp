@@ -16,5 +16,10 @@ if [ -e /etc/systemd/system/ssh-mcp-docker-proxy.socket ]; then
   systemctl daemon-reload
   userdel ssh-mcp-docker 2>/dev/null || true
 fi
+if [ -e /etc/systemd/system/ssh-mcp-reports.socket ]; then
+  systemctl disable --now ssh-mcp-reports.socket ssh-mcp-reports.service 2>/dev/null || true
+  rm -f /etc/systemd/system/ssh-mcp-reports.socket /etc/systemd/system/ssh-mcp-reports.service
+  systemctl daemon-reload
+fi
 rm -f /usr/local/libexec/ssh-mcp-helper
 echo "removed"

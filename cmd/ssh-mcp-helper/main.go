@@ -14,6 +14,15 @@
 // as a user in the docker group, on a socket only agent-ro can open (see
 // deploy/ssh-mcp-docker-proxy.socket). It is not reachable over SSH.
 //
+// On hosts that enable the root report service (ROOT_REPORTS=1), systemd
+// runs
+//
+//	ssh-mcp-helper --root-reports
+//
+// as root with only CAP_DAC_READ_SEARCH, on a socket only agent-ro can open
+// (deploy/ssh-mcp-reports.socket). It answers exactly two fixed reports,
+// sshd_effective and authorized_keys, and takes no arguments.
+//
 // In both modes the effective path policy is the host floor (built-in, or
 // /etc/ssh-mcp/helper-policy.json) intersected with the policy the server
 // put in the CA-signed certificate (read via ExposeAuthInfo). A session
@@ -31,6 +40,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -42,6 +53,7 @@ import (
 )
 
 const (
+	agentUser       = "agent-ro"
 	localPolicyFile = "/etc/ssh-mcp/helper-policy.json"
 	caFile          = "/etc/ssh/ssh-mcp-ca.pub"
 )
@@ -63,6 +75,11 @@ func main() {
 			}
 			if err := dockerProxy(); err != nil {
 				fail(1, "docker proxy: %v", err)
+			}
+			return
+		case "--root-reports":
+			if err := rootReports(); err != nil {
+				fail(1, "root reports: %v", err)
 			}
 			return
 		default:
@@ -131,6 +148,65 @@ func dockerProxy() error {
 		return err
 	}
 	return nil
+}
+
+// rootReports serves the root report service on the socket systemd passes,
+// or creates helper.DefaultReportSocket (root:agent-ro 0660) when started by
+// hand, as the test bed does.
+func rootReports() error {
+	ro, err := user.Lookup(agentUser)
+	if err != nil {
+		return fmt.Errorf("look up %s: %w", agentUser, err)
+	}
+	uid, err := strconv.Atoi(ro.Uid)
+	if err != nil {
+		return err
+	}
+	var l net.Listener
+	if os.Getenv("LISTEN_FDS") == "1" && os.Getenv("LISTEN_PID") == strconv.Itoa(os.Getpid()) {
+		l, err = net.FileListener(os.NewFile(3, "systemd-socket"))
+	} else {
+		l, err = listenReportSocket(ro)
+	}
+	if err != nil {
+		return err
+	}
+	srv := &helper.ReportServer{
+		Helper:   helper.New(pathpolicy.Default()),
+		AllowUID: uid,
+		Logf:     func(f string, a ...any) { fmt.Fprintf(os.Stderr, "ssh-mcp-helper: "+f+"\n", a...) },
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	return srv.Serve(ctx, l)
+}
+
+func listenReportSocket(ro *user.User) (net.Listener, error) {
+	sock := helper.DefaultReportSocket
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		return nil, err
+	}
+	if fi, err := os.Lstat(sock); err == nil && fi.Mode()&os.ModeSocket != 0 {
+		_ = os.Remove(sock) // stale socket from an earlier run
+	}
+	old := syscall.Umask(0o177)
+	l, err := net.Listen("unix", sock)
+	syscall.Umask(old)
+	if err != nil {
+		return nil, err
+	}
+	gid, err := strconv.Atoi(ro.Gid)
+	if err == nil {
+		err = os.Chown(sock, 0, gid)
+	}
+	if err == nil {
+		err = os.Chmod(sock, 0o660)
+	}
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
 }
 
 func fail(code int, format string, a ...any) {
