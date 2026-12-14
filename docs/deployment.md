@@ -85,7 +85,8 @@ HELPER_SHA256=<sha256 from the release SHA256SUMS> \
   ./deploy/bootstrap-target.sh          # or HELPER_SRC=/path/to/ssh-mcp-helper
 ```
 
-The script creates `agent-ro` and `agent-sftp` (no sudo, password `*`), adds a
+The script creates `agent-ro` and `agent-sftp` (no sudo, password `*`, fixed
+uid == gid from a reserved range, see [account ids](#account-ids)), adds a
 `Match User`-scoped sshd drop-in (forced helper, `ExposeAuthInfo`,
 `TrustedUserCAKeys`, principals file), validates with `sshd -t` and rolls back
 on failure. Existing corporate SSH CA settings for other users are untouched.
@@ -118,6 +119,87 @@ PerSourcePenaltyExemptList 127.0.0.1/32,::1/128   # SSM transport
 
 The exemption covers only that address; every other source is still
 penalised.
+
+## Account ids
+
+Container processes appear on the host under their numeric uid. If
+`agent-ro` shares a uid with one, for example 999, the default of redis,
+postgres and many other images and also what `useradd --system` hands out
+first on a fresh Ubuntu, then as far as the kernel is concerned that process
+*is* `agent-ro`. `agent-ro` can read its `/proc/<pid>/environ` and the files it
+writes to bind mounts, and can signal it.
+
+So the bootstrap gives `agent-ro`, `agent-sftp` and `ssh-mcp-docker` fixed
+ids, uid == gid, from a reserved range:
+
+| Variable | Default | |
+|---|---|---|
+| `SSH_MCP_ID_MIN` / `SSH_MCP_ID_MAX` | `61000` / `61183` | above login.defs `UID_MAX` (60000), so normal `useradd` numbering is unaffected; below systemd's `DynamicUser` range (61184-65519) and `nobody` |
+| `SSH_MCP_ID_SCAN_PATHS` | `/var/lib/docker/volumes /var/lib/containers/storage/volumes /srv /opt /data /mnt` | ids owning files here are skipped; add your bind-mount roots |
+
+An id is skipped if an account or group has it (`getent`, so LDAP/SSSD
+too), if any process runs with it (real, effective, saved or filesystem
+uid/gid), if a file under the scan paths is owned by it, or if it falls in
+an `/etc/subuid` / `/etc/subgid` range. Use the same range across a fleet so
+ids stay predictable, and pick another one if your directory already uses
+it.
+
+The helper checks this on every call. If any process outside an ssh-mcp
+session (sshd, the helper and its children, the account's `systemd --user`)
+runs under its uid, it warns on stderr. The server records the warning with
+the call's audit record, shown as the call's detail in the console, and logs
+`helper warning`. The warning never reaches the agent, and the helper never
+touches those processes. It cannot see processes hidden by `/proc` mounted
+with `hidepid`.
+
+### UID migration
+
+Hosts bootstrapped before fixed ids keep their accounts; re-running the
+bootstrap prints `WARNING: agent-ro has uid 999, outside 61000-61183 or
+shared with other processes`. To move them:
+
+```sh
+MIGRATE_IDS=1 CA_PUBKEY=... HELPER_URL=... HELPER_SHA256=... ./deploy/bootstrap-target.sh
+```
+
+With `MIGRATE_IDS=1` the script:
+
+1. stops `ssh-mcp-docker-proxy.socket`/`.service` if installed, and refuses
+   to go on while any `ssh-mcp-helper` process runs under the old uid (retry
+   when idle);
+2. refuses if `/` is owned by the old uid or the account's home is not `/`.
+   `usermod -u` re-owns files only inside a home directory that the user
+   owns, so with home `/` owned by root nothing on disk changes;
+3. `groupmod -g <new>` for the account's own group, then `usermod -u <new>
+   -g <new>`. usermod refuses to change a uid that any running process uses,
+   and on a colliding host those processes are the containers'. So it runs in
+   a private pid namespace (`unshare --pid --fork --mount-proc`), where it sees
+   none of them. The containers keep running under the old uid, now no longer
+   `agent-ro`;
+4. re-owns only the helper's own paths, the sockets under `/run/ssh-mcp`.
+   Nothing else is chowned: other files with the old uid belong to whoever
+   shared it;
+5. starts the Docker proxy socket again (systemd recreates its socket with
+   the new group).
+
+By hand, the same steps are:
+
+```sh
+systemctl stop ssh-mcp-docker-proxy.socket ssh-mcp-docker-proxy.service   # if installed
+pgrep -u agent-ro -x ssh-mcp-helper && echo "busy, retry"                   # must print nothing
+stat -c %u /                                                               # must be 0
+groupmod -g 61000 agent-ro
+unshare --pid --fork --mount-proc usermod -u 61000 -g agent-ro agent-ro
+find /run/ssh-mcp -xdev -group <old-gid> -exec chgrp -h agent-ro {} +
+systemctl start ssh-mcp-docker-proxy.socket                                # if installed
+```
+
+Repeat for `agent-sftp` and `ssh-mcp-docker`, each with its own id. Never use
+`pkill -u agent-ro`, `find / -user <old uid> -exec chown` or `userdel -f`
+on such a host: with a shared uid they act on the containers' processes and
+files. `remove-target.sh` now kills only `ssh-mcp-helper` processes for the
+same reason. The test bed runs this migration with a process and a file that
+share the old uid (`testbed/target/uid-migration-test.sh`).
 
 ## Targets without SSM: jump host
 

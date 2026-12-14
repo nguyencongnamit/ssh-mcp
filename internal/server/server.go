@@ -234,6 +234,9 @@ type callCtx struct {
 	rule   string
 	start  time.Time
 	callID int64
+	// warning is a host-side warning from the helper (for example a uid
+	// shared with other processes), recorded with the result.
+	warning string
 }
 
 // begin runs every check up to and including the decision audit record.
@@ -331,6 +334,11 @@ func (s *Server) finish(ctx context.Context, cc *callCtx, output, exitStatus str
 	if callErr != nil {
 		decision = "error"
 		reason, _ = s.Redactor.Redact(callErr.Error())
+	} else if cc.warning != "" {
+		reason, _ = s.Redactor.Redact("helper warning: " + cc.warning)
+		if s.Log != nil {
+			s.Log.Warn("helper warning", "host", cc.host.ID, "tool", cc.tool, "warning", reason)
+		}
 	}
 	_, err := s.Store.Append(ctx, store.Record{
 		Call:     cc.callID,
@@ -410,9 +418,21 @@ func liveTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 		out, status := "", ""
 		if res != nil {
 			out, status = res.Output, fmt.Sprint(res.ExitCode)
+			cc.warning = helperWarning(res.Stderr)
 		}
 		return s.finish(ctx, cc, out, status, err), nil, nil
 	}
+}
+
+// helperWarning extracts the helper's WARNING lines from its stderr.
+func helperWarning(stderr string) string {
+	var w []string
+	for _, l := range strings.Split(stderr, "\n") {
+		if _, msg, ok := strings.Cut(l, "ssh-mcp-helper: WARNING: "); ok {
+			w = append(w, strings.TrimSpace(msg))
+		}
+	}
+	return strings.Join(w, "; ")
 }
 
 func pathOf(norm any) (string, bool, bool) {
