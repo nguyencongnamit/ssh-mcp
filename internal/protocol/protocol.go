@@ -33,6 +33,12 @@ const (
 	ToolListDir         = "list_dir"
 	ToolDockerPS        = "docker_ps"
 	ToolDockerLogs      = "docker_logs"
+	// Collector tools: derived, machine-readable host facts.
+	ToolPackages       = "packages"
+	ToolSSHDEffective  = "sshd_effective"
+	ToolAuthorizedKeys = "authorized_keys"
+	ToolAuthSummary    = "auth_summary"
+	ToolRebootRequired = "reboot_required"
 )
 
 // Limits shared by server-side validation and the helper.
@@ -48,6 +54,10 @@ const (
 	DefaultLines     = 200
 	DefaultPSRows    = 50
 	DefaultSinceSecs = 3600
+	MaxAuthSince     = 31 * 24 * 3600 // seconds
+	DefaultAuthSince = 24 * 3600
+	MaxAuthTop       = 100
+	DefaultAuthTop   = 10
 )
 
 // Request is the single JSON line the server sends.
@@ -98,6 +108,12 @@ type DockerLogsArgs struct {
 	Container    string `json:"container"`
 	Lines        int    `json:"lines,omitempty"`
 	SinceSeconds int    `json:"since_seconds,omitempty"`
+}
+
+// AuthSummaryArgs for ToolAuthSummary.
+type AuthSummaryArgs struct {
+	SinceSeconds int `json:"since_seconds,omitempty"`
+	Top          int `json:"top,omitempty"`
 }
 
 // containerRe matches Docker container names and IDs; no leading '-' or
@@ -180,7 +196,8 @@ func clamp(v, def, max int) int {
 // the normalised args value (one of the *Args types, or nil for no-arg tools).
 func Normalize(tool string, raw json.RawMessage) (any, error) {
 	switch tool {
-	case ToolHostOverview, ToolListeningPorts, ToolFailedUnits:
+	case ToolHostOverview, ToolListeningPorts, ToolFailedUnits,
+		ToolPackages, ToolSSHDEffective, ToolAuthorizedKeys, ToolRebootRequired:
 		var empty struct{}
 		if err := DecodeStrict(raw, &empty); err != nil {
 			return nil, err
@@ -267,6 +284,14 @@ func Normalize(tool string, raw json.RawMessage) (any, error) {
 		}
 		a.Lines = clamp(a.Lines, DefaultLines, MaxJournalLines)
 		a.SinceSeconds = clamp(a.SinceSeconds, DefaultSinceSecs, MaxJournalSince)
+		return &a, nil
+	case ToolAuthSummary:
+		var a AuthSummaryArgs
+		if err := DecodeStrict(raw, &a); err != nil {
+			return nil, err
+		}
+		a.SinceSeconds = clamp(a.SinceSeconds, DefaultAuthSince, MaxAuthSince)
+		a.Top = clamp(a.Top, DefaultAuthTop, MaxAuthTop)
 		return &a, nil
 	default:
 		return nil, invalid("unknown tool %q", tool)

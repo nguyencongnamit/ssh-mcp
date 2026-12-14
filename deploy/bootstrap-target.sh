@@ -7,6 +7,13 @@
 # DOCKER_PROXY=1 also installs the read-only Docker proxy (docker_ps,
 # docker_logs). It needs the two unit files next to this script.
 #
+# ROOT_REPORTS=1 also installs the root report service, which lets
+# sshd_effective and authorized_keys answer on hosts where agent-ro cannot
+# (sshd -T needs the root-only host keys; home directories are private). It
+# answers two fixed reports only, keeps only CAP_DAC_READ_SEARCH and returns
+# no key material. It needs ssh-mcp-reports.socket/.service next to this
+# script. See docs/tools.md#root-reports.
+#
 # Needs OpenSSH >= 8.2 (Include, ExposeAuthInfo). CI covers Amazon Linux 2023,
 # Ubuntu 22.04/24.04/26.04 and Debian 12. Amazon Linux 2 (OpenSSH 7.4, EOL) is refused.
 set -euo pipefail
@@ -114,6 +121,16 @@ if [ "${DOCKER_PROXY:-0}" = 1 ]; then
   if [ "${SKIP_RELOAD:-0}" != 1 ]; then
     systemctl daemon-reload
     systemctl enable --now ssh-mcp-docker-proxy.socket
+  fi
+fi
+
+if [ "${ROOT_REPORTS:-0}" = 1 ]; then
+  echo "==> root report service"
+  here=$(cd "$(dirname "$0")" && pwd)
+  install -m 0644 "$here/ssh-mcp-reports.socket" "$here/ssh-mcp-reports.service" /etc/systemd/system/
+  if [ "${SKIP_RELOAD:-0}" != 1 ]; then
+    systemctl daemon-reload
+    systemctl enable --now ssh-mcp-reports.socket
   fi
 fi
 

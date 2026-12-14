@@ -97,6 +97,11 @@ More in the [quick start](docs/quickstart.md).
 | `systemctl_status`, `failed_units` | unit state |
 | `read_file`, `tail_file`, `list_dir` | files under allowed paths |
 | `docker_ps`, `docker_logs` | containers and their recent logs, through a read-only Docker proxy (opt-in per host) |
+| `packages` | installed packages and versions (dpkg or rpm), as TSV |
+| `sshd_effective` | effective sshd configuration (`sshd -T`) |
+| `authorized_keys` | per account: key type, SHA256 fingerprint, comment and options, never the key |
+| `auth_summary` | auth log summary for a window: accepted logins, failed logins and top sources, sudo, account changes |
+| `reboot_required` | pending reboot flag and package list, running vs newest installed kernel |
 | `sandbox_exec` | `grep` / `awk` / `find` / `jq` over a read-only mirror, no network |
 
 No tool sends a raw command to a target. Full reference: [docs/tools.md](docs/tools.md).

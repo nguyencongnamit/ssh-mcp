@@ -64,6 +64,16 @@ type Helper struct {
 	// DockerSocket is the read-only Docker proxy socket (default
 	// dockerproxy.DefaultListen). The helper never opens the Docker socket.
 	DockerSocket string
+	// ReportSocket is the optional root report service (default
+	// DefaultReportSocket). See reports.go.
+	ReportSocket string
+	// SysRoot prefixes the fixed system files the collector tools read
+	// (/etc/passwd, /run/reboot-required, /boot, /lib/modules, /proc). Empty
+	// in production; tests point it at a fake tree.
+	SysRoot string
+	// AuthLogDir is where auth_summary looks for auth.log / secure
+	// (default /var/log). Every file is still opened through the path policy.
+	AuthLogDir string
 }
 
 // New returns a Helper with production settings.
@@ -130,6 +140,16 @@ func (h *Helper) Run(ctx context.Context, line string, out io.Writer) error {
 		return h.dockerPS(ctx, w, args.(*protocol.DockerPSArgs))
 	case protocol.ToolDockerLogs:
 		return h.dockerLogs(ctx, w, args.(*protocol.DockerLogsArgs))
+	case protocol.ToolPackages:
+		return h.packages(ctx, w)
+	case protocol.ToolSSHDEffective:
+		return h.sshdEffective(ctx, w)
+	case protocol.ToolAuthorizedKeys:
+		return h.authorizedKeysTool(ctx, w)
+	case protocol.ToolAuthSummary:
+		return h.authSummary(ctx, w, args.(*protocol.AuthSummaryArgs))
+	case protocol.ToolRebootRequired:
+		return h.rebootRequired(w)
 	}
 	return fmt.Errorf("%w: unhandled tool", protocol.ErrInvalid)
 }
@@ -156,8 +176,11 @@ func (h *Helper) resolveBin(name string) (string, error) {
 		}
 		return p, nil
 	}
-	return "", fmt.Errorf("%s not found in trusted directories", name)
+	return "", fmt.Errorf("%s %w", name, errBinNotFound)
 }
+
+// errBinNotFound means the binary is not installed in a trusted directory.
+var errBinNotFound = errors.New("not found in trusted directories")
 
 // childEnv is the complete environment for every child. Nothing from the
 // SSH client is inherited.

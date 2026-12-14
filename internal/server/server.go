@@ -46,6 +46,8 @@ var KnownTools = []string{
 	protocol.ToolReadFile, protocol.ToolTailFile, protocol.ToolListDir,
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
+	protocol.ToolPackages, protocol.ToolSSHDEffective, protocol.ToolAuthorizedKeys,
+	protocol.ToolAuthSummary, protocol.ToolRebootRequired,
 }
 
 // LiveExecer runs helper requests (live.Client in production).
@@ -113,6 +115,22 @@ func (s *Server) MCPServer() *mcp.Server {
 			"Labels, commands, environment and mounts are never returned."}, liveTool[DockerPSArgs](s, protocol.ToolDockerPS))
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolDockerLogs, Annotations: ro,
 		Description: "Recent logs of one container (stdout and stderr, never follow) on hosts that enable the read-only Docker proxy."}, liveTool[DockerLogsArgs](s, protocol.ToolDockerLogs))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolPackages, Annotations: ro,
+		Description: "Installed packages as TSV (name, version, arch, manager) from dpkg-query or rpm."}, liveTool[HostArgs](s, protocol.ToolPackages))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolSSHDEffective, Annotations: ro,
+		Description: "Effective sshd configuration (sshd -T), one 'keyword value' per line. Answers 'unavailable' " +
+			"on hosts where it needs root and the root report service is not enabled."}, liveTool[HostArgs](s, protocol.ToolSSHDEffective))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolAuthorizedKeys, Annotations: ro,
+		Description: "Authorized SSH keys of every local account as JSON lines: key type, bits, SHA256 fingerprint, " +
+			"comment and options. Never the key itself. Files agent-ro cannot read are listed as unreadable " +
+			"unless the root report service is enabled."}, liveTool[HostArgs](s, protocol.ToolAuthorizedKeys))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolAuthSummary, Annotations: ro,
+		Description: "JSON summary of the auth log (auth.log or secure, rotations included, else the journal) for a " +
+			"time window: accepted logins by user/method/source, failed logins and top sources, sudo commands by " +
+			"user, account changes."}, liveTool[AuthSummaryArgs](s, protocol.ToolAuthSummary))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolRebootRequired, Annotations: ro,
+		Description: "JSON: whether a reboot is pending (/run/reboot-required and its package list) and the running " +
+			"kernel against the newest installed one."}, liveTool[HostArgs](s, protocol.ToolRebootRequired))
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +
@@ -188,6 +206,13 @@ type DockerLogsArgs struct {
 	SinceSeconds int    `json:"since_seconds,omitempty" jsonschema:"look back this many seconds (default 3600, max 604800)"`
 }
 
+// AuthSummaryArgs for auth_summary.
+type AuthSummaryArgs struct {
+	Host         string `json:"host" jsonschema:"host ID or Name tag"`
+	SinceSeconds int    `json:"since_seconds,omitempty" jsonschema:"look back this many seconds (default 86400, max 2678400 = 31 days)"`
+	Top          int    `json:"top,omitempty" jsonschema:"entries in each top list (default 10, max 100)"`
+}
+
 // SandboxArgs for sandbox_exec.
 type SandboxArgs struct {
 	Host    string `json:"host" jsonschema:"host ID or Name tag"`
@@ -197,15 +222,16 @@ type SandboxArgs struct {
 // hostOf extracts the host field from any arg struct.
 type hostOf interface{ hostKey() string }
 
-func (a HostArgs) hostKey() string       { return a.Host }
-func (a PSArgs) hostKey() string         { return a.Host }
-func (a JournalArgs) hostKey() string    { return a.Host }
-func (a UnitArgs) hostKey() string       { return a.Host }
-func (a FileArgs) hostKey() string       { return a.Host }
-func (a TailArgs) hostKey() string       { return a.Host }
-func (a DirArgs) hostKey() string        { return a.Host }
-func (a DockerPSArgs) hostKey() string   { return a.Host }
-func (a DockerLogsArgs) hostKey() string { return a.Host }
+func (a HostArgs) hostKey() string        { return a.Host }
+func (a PSArgs) hostKey() string          { return a.Host }
+func (a JournalArgs) hostKey() string     { return a.Host }
+func (a UnitArgs) hostKey() string        { return a.Host }
+func (a FileArgs) hostKey() string        { return a.Host }
+func (a TailArgs) hostKey() string        { return a.Host }
+func (a DirArgs) hostKey() string         { return a.Host }
+func (a DockerPSArgs) hostKey() string    { return a.Host }
+func (a DockerLogsArgs) hostKey() string  { return a.Host }
+func (a AuthSummaryArgs) hostKey() string { return a.Host }
 
 // helperArgs strips the host field, leaving what the helper expects.
 func helperArgs(v any) (json.RawMessage, error) {

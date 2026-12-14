@@ -40,6 +40,7 @@ misuse visible.
 | Resource exhaustion | fork bomb, huge journal range | cgroup pids/memory, rlimits, timeouts, concurrency cap, arg clamps | low |
 | Audit tampering | edit SQLite rows | append-only triggers, hash chain, optional HMAC key, `audit verify` | low |
 | Insider abuse | engineer reads logs they should not | tag + group scoping, per-person audit, console | low |
+| Root report service abused | agent-ro (or a compromised helper) asks it for more than two reports | opt-in per host; fixed report names, no arguments; `SO_PEERCRED` = agent-ro; only `CAP_DAC_READ_SEARCH`, read-only filesystem, no network; fingerprints only, never key material | low — it reveals sshd config and key metadata to agent-ro |
 
 ## Known limits
 
@@ -47,6 +48,12 @@ misuse visible.
   allows can reach the agent's model provider.
 - `journal` exposes what the `adm` / `systemd-journal` groups can read.
 - `listening_ports` shows process names only for `agent-ro`'s own processes.
+- `sshd_effective` and `authorized_keys` reveal configuration and key
+  metadata (comments, options, fingerprints) that the default path policy
+  hides from `read_file`. They are separate tools so policy can grant or
+  withhold them; on hosts with the root report service they cover every
+  account, which is a deliberate, opt-in widening of what agent-ro can learn
+  (never of what it can change).
 - On bubblewrap < 0.7 the sandbox `/tmp` has no size flag; cgroup `memory.max`
   bounds it.
 

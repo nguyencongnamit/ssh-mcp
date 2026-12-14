@@ -1,0 +1,70 @@
+name: Root reports
+
+# Installs the root report service with the real bootstrap script and the
+# real systemd units on a runner, then probes it as agent-ro and as another
+# user. The test bed has no systemd, so this is where the unit hardening is
+# exercised.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reports:
+    name: Root report service on a real host
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Bootstrap with ROOT_REPORTS=1
+        run: |
+          sudo apt-get install -y -qq openssh-server netcat-openbsd >/dev/null
+          CGO_ENABLED=0 go build -trimpath -o /tmp/ssh-mcp-helper ./cmd/ssh-mcp-helper
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/ca
+          sudo CA_PUBKEY="$(cat /tmp/ca.pub)" HELPER_SRC=/tmp/ssh-mcp-helper \
+               HELPER_SHA256="$(sha256sum /tmp/ssh-mcp-helper | cut -d' ' -f1)" \
+               ROOT_REPORTS=1 bash deploy/bootstrap-target.sh
+          systemctl status ssh-mcp-reports.socket --no-pager
+          stat -c '%U:%G %a' /run/ssh-mcp/reports.sock | grep -qx 'root:agent-ro 660'
+      - name: A private account with an authorized key
+        run: |
+          sudo useradd -m -s /bin/sh fixture-user
+          sudo chmod 0700 /home/fixture-user
+          ssh-keygen -q -t ed25519 -N '' -C fixture-user@example.test -f /tmp/fixture
+          sudo install -d -o fixture-user -m 0700 /home/fixture-user/.ssh
+          sudo install -o fixture-user -m 0600 /tmp/fixture.pub /home/fixture-user/.ssh/authorized_keys
+      - name: Probe as agent-ro
+        run: |
+          ask() { printf '%s\n' "$1" | timeout 30 sudo -u agent-ro nc -U /run/ssh-mcp/reports.sock; }
+          ask sshd_effective | tee /tmp/sshd
+          grep -q '^# source: root-report' /tmp/sshd && grep -q '^# version: OpenSSH_' /tmp/sshd && grep -q '^port ' /tmp/sshd
+          if grep -q 'PRIVATE KEY' /tmp/sshd; then echo "::error::key material in sshd_effective"; exit 1; fi
+          ask authorized_keys | tee /tmp/ak
+          fp=$(ssh-keygen -lf /tmp/fixture.pub | awk '{print $2}')
+          grep -q "\"fingerprint\":\"$fp\"" /tmp/ak
+          blob=$(awk '{print $2}' /tmp/fixture.pub)
+          if grep -qF "$blob" /tmp/ak; then echo "::error::key material in authorized_keys"; exit 1; fi
+          for req in read_file "sshd_effective -f /etc/shadow" "authorized_keys;id"; do
+            out=$(ask "$req")
+            echo "$req -> $out"
+            echo "$out" | grep -q '^# refused' || { echo "::error::$req was not refused"; exit 1; }
+          done
+      - name: Other users cannot reach it
+        run: |
+          if printf 'sshd_effective\n' | timeout 10 sudo -u nobody nc -U /run/ssh-mcp/reports.sock | grep -q port; then
+            echo "::error::another user got a report"; exit 1
+          fi
+      - name: Unit hardening score
+        if: always()
+        run: systemd-analyze security ssh-mcp-reports.service --no-pager | tail -3
+      - name: Logs on failure
+        if: failure()
+        run: sudo journalctl -u ssh-mcp-reports.service -u ssh-mcp-reports.socket --no-pager | tail -50

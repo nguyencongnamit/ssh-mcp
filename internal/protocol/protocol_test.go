@@ -119,3 +119,32 @@ func TestDockerArgs(t *testing.T) {
 		t.Error("docker_ps accepted an unknown field")
 	}
 }
+
+func TestCollectorArgs(t *testing.T) {
+	for _, tool := range []string{ToolPackages, ToolSSHDEffective, ToolAuthorizedKeys, ToolRebootRequired} {
+		if _, err := Normalize(tool, nil); err != nil {
+			t.Errorf("%s: %v", tool, err)
+		}
+		for _, bad := range []string{`{"path":"/etc/shadow"}`, `{"user":"root"}`, `{"args":["-f","/etc/shadow"]}`} {
+			if _, err := Normalize(tool, []byte(bad)); !errors.Is(err, ErrInvalid) {
+				t.Errorf("%s accepted %s", tool, bad)
+			}
+		}
+	}
+	v, err := Normalize(ToolAuthSummary, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := v.(*AuthSummaryArgs); a.SinceSeconds != DefaultAuthSince || a.Top != DefaultAuthTop {
+		t.Fatalf("defaults not applied: %+v", a)
+	}
+	v, _ = Normalize(ToolAuthSummary, []byte(`{"since_seconds":999999999,"top":5000}`))
+	if a := v.(*AuthSummaryArgs); a.SinceSeconds != MaxAuthSince || a.Top != MaxAuthTop {
+		t.Fatalf("caps not applied: %+v", a)
+	}
+	for _, bad := range []string{`{"since_seconds":"3w"}`, `{"file":"/var/log/auth.log"}`, `{"top":1.5}`} {
+		if _, err := Normalize(ToolAuthSummary, []byte(bad)); !errors.Is(err, ErrInvalid) {
+			t.Errorf("auth_summary accepted %s", bad)
+		}
+	}
+}

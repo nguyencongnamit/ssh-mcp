@@ -265,6 +265,35 @@ func TestOutputRedactedAndFenced(t *testing.T) {
 	}
 }
 
+// The collector tools use the same pipeline: policy, server-side argument
+// validation, redaction, fence and audit.
+func TestCollectorToolsUseThePipeline(t *testing.T) {
+	h := newHarness(t)
+	h.live.out = `{"kind":"key","options":["environment=\"DB_PASSWORD=NotARealOne\""]}` + "\n"
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	for _, tool := range []string{protocol.ToolPackages, protocol.ToolSSHDEffective, protocol.ToolAuthorizedKeys,
+		protocol.ToolAuthSummary, protocol.ToolRebootRequired} {
+		out, isErr := call(t, cs, tool, map[string]any{"host": "web-staging"})
+		if isErr || strings.Contains(out, "NotARealOne") || !strings.Contains(out, `<untrusted-output host="i-0aaaaaaaaaaaaaaa1" tool="`+tool+`"`) {
+			t.Errorf("%s: isErr=%v\n%s", tool, isErr, out)
+		}
+	}
+	if h.live.n() != 5 {
+		t.Fatalf("want 5 helper calls, got %d", h.live.n())
+	}
+	if got := string(h.live.calls[3].Args); got != `{}` {
+		t.Errorf("auth_summary args: %s", got)
+	}
+	out, isErr := call(t, cs, protocol.ToolAuthSummary, map[string]any{"host": "web-staging", "since_seconds": "3w"})
+	if !isErr || h.live.n() != 5 {
+		t.Errorf("bad auth_summary args reached the host: %s", out)
+	}
+	logs, _ := h.session(t, h.tok["log-bot"])
+	if out, isErr := call(t, logs, protocol.ToolAuthorizedKeys, map[string]any{"host": "web-staging"}); !isErr || !strings.Contains(out, "refused") {
+		t.Errorf("authorized_keys not refused for a narrow rule: %s", out)
+	}
+}
+
 func TestKillSwitchTakesEffectImmediately(t *testing.T) {
 	h := newHarness(t)
 	cs, _ := h.session(t, h.tok["ops-bot"])
