@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
 	"strconv"
 	"syscall"
 	"time"
@@ -82,6 +83,7 @@ func main() {
 	}
 	h := helper.New(floor)
 	h.CertPaths = certPaths
+	warnSharedUID()
 
 	if sftpMode {
 		if err := h.ServeSFTP(stdio{}); err != nil {
@@ -131,6 +133,20 @@ func dockerProxy() error {
 		return err
 	}
 	return nil
+}
+
+// warnSharedUID reports processes outside ssh-mcp sessions that run under
+// the helper's uid. In tool mode stderr reaches the server, which records
+// the warning in the audit log (shown in the console) and its own log.
+func warnSharedUID() {
+	uid := os.Getuid()
+	name := strconv.Itoa(uid)
+	if u, err := user.LookupId(name); err == nil {
+		name = u.Username
+	}
+	if w := helper.SharedUIDWarning("/proc", uid, name); w != "" {
+		fmt.Fprintf(os.Stderr, "ssh-mcp-helper: WARNING: %s\n", w)
+	}
 }
 
 func fail(code int, format string, a ...any) {

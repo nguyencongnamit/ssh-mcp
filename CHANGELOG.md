@@ -6,6 +6,21 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- `agent-ro`, `agent-sftp` and `ssh-mcp-docker` get fixed ids (uid == gid)
+  from a reserved range (`SSH_MCP_ID_MIN`-`SSH_MCP_ID_MAX`, default
+  61000-61183) instead of `useradd --system`'s next free id. That was 999 on
+  a fresh Ubuntu, the default uid of redis and postgres inside containers,
+  which made those processes `agent-ro` on the host. The bootstrap skips ids
+  used by any account, group, process, subuid range or file under the
+  container volume paths. Existing hosts get a warning; `MIGRATE_IDS=1`
+  moves them (docs/deployment.md#uid-migration).
+- The helper warns on every call when a process outside ssh-mcp sessions
+  runs under its uid; the warning is recorded in the call's audit record
+  (console) and the server log.
+- `remove-target.sh` kills only `ssh-mcp-helper` processes, not every
+  process of the uid.
+
 ## [0.2.0-rc.1] - 2026-11-03
 
 Release candidate. Not yet run on a production fleet; v0.2.0 waits for a

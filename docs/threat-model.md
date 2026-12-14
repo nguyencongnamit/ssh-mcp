@@ -47,6 +47,11 @@ misuse visible.
   allows can reach the agent's model provider.
 - `journal` exposes what the `adm` / `systemd-journal` groups can read.
 - `listening_ports` shows process names only for `agent-ro`'s own processes.
+- A uid shared with another process would make that process `agent-ro`.
+  The bootstrap allocates ids from a reserved range and skips used ones, and
+  the helper warns on every call when anything outside an ssh-mcp session
+  runs under its uid ([account ids](deployment.md#account-ids)). Hosts
+  bootstrapped before this keep their ids until migrated.
 - On bubblewrap < 0.7 the sandbox `/tmp` has no size flag; cgroup `memory.max`
   bounds it.
 

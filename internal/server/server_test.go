@@ -23,16 +23,17 @@ import (
 
 // fakeLive records calls and returns canned output.
 type fakeLive struct {
-	mu    sync.Mutex
-	calls []protocol.Request
-	out   string
+	mu     sync.Mutex
+	calls  []protocol.Request
+	out    string
+	stderr string
 }
 
 func (f *fakeLive) Exec(_ context.Context, _ inventory.Host, keyID string, req protocol.Request) (*live.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, req)
-	return &live.Result{Output: f.out}, nil
+	return &live.Result{Output: f.out, Stderr: f.stderr}, nil
 }
 
 func (f *fakeLive) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
@@ -262,6 +263,27 @@ func TestOutputRedactedAndFenced(t *testing.T) {
 	// Host field is stripped before the helper sees the args.
 	if strings.Contains(string(h.live.calls[0].Args), "host") {
 		t.Errorf("host leaked into helper args: %s", h.live.calls[0].Args)
+	}
+}
+
+// A helper warning about a shared uid lands in the result's audit record
+// (the console shows it as the call's detail), not in the agent's output.
+func TestHelperWarningIsAudited(t *testing.T) {
+	h := newHarness(t)
+	h.live.out = "ok\n"
+	h.live.stderr = "ssh-mcp-helper: WARNING: uid 999 (agent-ro) is shared with 1 process(es) outside ssh-mcp sessions (pid 401 redis-server)\n"
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	out, isErr := call(t, cs, protocol.ToolPS, map[string]any{"host": "web-staging"})
+	if isErr || strings.Contains(out, "redis-server") {
+		t.Fatalf("warning leaked into the agent's output or failed the call:\n%s", out)
+	}
+	recs, err := h.st.Since(context.Background(), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := recs[len(recs)-1]
+	if last.Decision != "result" || !strings.HasPrefix(last.Reason, "helper warning: uid 999 (agent-ro) is shared") {
+		t.Fatalf("warning not audited: %+v", last)
 	}
 }
 
