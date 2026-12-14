@@ -6,6 +6,20 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- SSM sessions no longer outlive their call. The AWS CLI runs in its own
+  process group and closing a connection ends the whole group (SIGTERM, then
+  SIGKILL), so `session-manager-plugin` cannot be orphaned; when the plugin
+  printed its session ID, the server also calls `aws ssm terminate-session`
+  (already allowed by `deploy/iam-server-role.json`). Previously only the CLI
+  was killed, leaving `ssm-session-worker` processes on targets for minutes
+  during a sweep.
+- Every HTTP 400 from the MCP endpoint is now a JSON-RPC error body.
+  Parallel `tools/call` requests in one session were always supported; a
+  client that reuses a request ID still in flight now gets "request ID N is
+  already in flight in this session; concurrent calls are supported, but each
+  needs its own JSON-RPC id" instead of a terse 400.
+
 ## [0.2.0-rc.1] - 2026-11-03
 
 Release candidate. Not yet run on a production fleet; v0.2.0 waits for a
