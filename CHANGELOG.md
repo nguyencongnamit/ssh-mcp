@@ -6,6 +6,11 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Build with Go 1.26.12 (net/http and httputil fixes: GO-2026-7052, -7051, -7049, -7037, -6859) and
+  github.com/pkg/sftp v1.13.13 (GO-2026-7077: a data race on pipelined requests could crash the read-only SFTP helper).
+
 ## [0.2.0-rc.1] - 2026-11-03
 
 Release candidate. Not yet run on a production fleet; v0.2.0 waits for a
