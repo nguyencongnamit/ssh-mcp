@@ -13,7 +13,8 @@ WORK=$(mktemp -d)
 IMG=$WORK/evidence.img
 truncate -s 64M "$IMG"
 LOOP=$(losetup --find --show "$IMG")
-trap 'umount "$WORK/rw" 2>/dev/null || true; umount /forensics/ci-case/c 2>/dev/null || true; losetup -d "$LOOP" || true' EXIT
+trap 'umount "$WORK/rw" 2>/dev/null || true; umount /forensics/ci-case/c 2>/dev/null || true; blockdev --setrw "$LOOP" || true; losetup -d "$LOOP" || true' EXIT
+blockdev --setrw "$LOOP"   # a reused loop device can keep the flag from an earlier run
 mkntfs -Q -F -L ci "$LOOP" >/dev/null
 
 # Populate it (read-write, once) like a Windows system volume.

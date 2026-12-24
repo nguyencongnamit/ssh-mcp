@@ -75,7 +75,11 @@ if [ "$HASH" = 1 ]; then
 fi
 
 # 3. Pick the largest NTFS partition (or the device itself).
-PART=$(lsblk -nrpbo NAME,FSTYPE,SIZE "$DEV" | awk '$2=="ntfs"{print $3, $1}' | sort -rn | head -1 | awk '{print $2}')
+# blkid -p probes the superblock itself (read-only); lsblk's FSTYPE comes from
+# udev and is often empty for a volume attached minutes ago or in a container.
+PART=$(for d in $(lsblk -nrpo NAME "$DEV"); do
+  [ "$(blkid -p -o value -s TYPE "$d" 2>/dev/null)" = ntfs ] && echo "$(blockdev --getsize64 "$d") $d"
+done | sort -rn | head -1 | awk '{print $2}')
 [ -n "$PART" ] || { echo "no NTFS filesystem found on $DEV" >&2; exit 1; }
 install -d -m 0750 -o root -g "$GROUP" "$MNT"
 GID=$(getent group "$GROUP" | cut -d: -f3)
