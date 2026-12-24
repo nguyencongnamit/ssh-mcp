@@ -1,0 +1,60 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RunOnlySshMcpDocuments",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": "arn:aws:ssm:<region>:<account-id>:document/ssh-mcp-win-*"
+    },
+    {
+      "Sid": "OnlyOnTaggedInstances",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": "arn:aws:ec2:<region>:<account-id>:instance/*",
+      "Condition": { "StringEquals": { "ssm:resourceTag/ssh-mcp": "enabled" } }
+    },
+    {
+      "Sid": "ReadResults",
+      "Effect": "Allow",
+      "Action": ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "VerifyPinnedDocuments",
+      "Effect": "Allow",
+      "Action": "ssm:DescribeDocument",
+      "Resource": "arn:aws:ssm:<region>:<account-id>:document/ssh-mcp-win-*"
+    },
+    {
+      "Sid": "NeverAwsOwnedDocuments",
+      "Effect": "Deny",
+      "Action": "ssm:SendCommand",
+      "Resource": ["arn:aws:ssm:*::document/*", "arn:aws:ssm:*:*:document/AWS-*"]
+    },
+    {
+      "Sid": "NeverChangeDocumentsOrHosts",
+      "Effect": "Deny",
+      "Action": [
+        "ssm:CreateDocument", "ssm:UpdateDocument", "ssm:UpdateDocumentDefaultVersion", "ssm:UpdateDocumentMetadata",
+        "ssm:DeleteDocument", "ssm:ModifyDocumentPermission", "ssm:CreateAssociation", "ssm:CreateAssociationBatch",
+        "ssm:UpdateAssociation", "ssm:StartAutomationExecution", "ssm:SendAutomationSignal", "ssm:CancelCommand",
+        "ssm:PutParameter", "ssm:DeleteParameter", "ssm:CreateActivation", "ssm:UpdateInstanceInformation",
+        "ec2:CreateTags", "ec2:DeleteTags"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NoShellSessions",
+      "Effect": "Deny",
+      "Action": "ssm:StartSession",
+      "Resource": [
+        "arn:aws:ssm:*:*:document/SSM-SessionManagerRunShell",
+        "arn:aws:ssm:*::document/AWS-StartInteractiveCommand",
+        "arn:aws:ssm:*::document/AWS-StartNonInteractiveCommand",
+        "arn:aws:ssm:*::document/AWS-StartPortForwardingSession",
+        "arn:aws:ssm:*::document/AWS-StartPortForwardingSessionToRemoteHost"
+      ]
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/redact"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
+	"github.com/nguyencongnamit/ssh-mcp/internal/winssm"
 )
 
 // fakeLive records calls and returns canned output.
@@ -44,6 +45,22 @@ func (f *fakeSandbox) Run(_ context.Context, mirror, hostDir, script string) (*s
 	return &sandbox.Result{Output: "match in " + hostDir + "\n"}, nil
 }
 
+// fakeWin records Windows calls.
+type fakeWin struct {
+	mu    sync.Mutex
+	calls []*winssm.Call
+	out   string
+}
+
+func (f *fakeWin) Run(_ context.Context, _ inventory.Host, c *winssm.Call, _ string) (*winssm.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, c)
+	return &winssm.Result{Output: f.out, Status: "Success"}, nil
+}
+
+func (f *fakeWin) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
+
 type fakeMirrors struct{}
 
 func (fakeMirrors) Ensure(context.Context, inventory.Host) (string, error) { return "/m", nil }
@@ -63,6 +80,7 @@ rules:
 type harness struct {
 	st   *store.Store
 	live *fakeLive
+	win  *fakeWin
 	sb   *fakeSandbox
 	url  string
 	tok  map[string]string
@@ -79,7 +97,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{st: st, live: &fakeLive{}, sb: &fakeSandbox{}, tok: map[string]string{}}
+	h := &harness{st: st, live: &fakeLive{}, win: &fakeWin{}, sb: &fakeSandbox{}, tok: map[string]string{}}
 	for _, n := range []string{"ops-bot", "log-bot", "stranger"} {
 		tok, err := st.CreateToken(context.Background(), n, "test", 3600e9)
 		if err != nil {
@@ -93,8 +111,9 @@ func newHarness(t *testing.T) *harness {
 		Inventory: &inventory.Static{List: []inventory.Host{
 			{ID: "i-0aaaaaaaaaaaaaaa1", Name: "web-staging", Tags: map[string]string{"env": "staging"}},
 			{ID: "i-0bbbbbbbbbbbbbbb2", Name: "db-prod", Tags: map[string]string{"env": "prod"}},
+			{ID: "i-0ccccccccccccccc3", Name: "iis-staging", OS: "windows", Tags: map[string]string{"env": "staging"}},
 		}},
-		Live: h.live, Sandbox: h.sb, Mirrors: fakeMirrors{},
+		Live: h.live, Windows: h.win, Sandbox: h.sb, Mirrors: fakeMirrors{},
 		Redactor: redact.Default(), Version: "test",
 	}
 	authr, err := authn.New(context.Background(), st, nil)
@@ -327,5 +346,82 @@ func TestEveryCallIsAuditedAndChainHolds(t *testing.T) {
 	}
 	if _, broken, _ := h.st.Verify(context.Background()); broken != 0 {
 		t.Fatal("chain broken")
+	}
+}
+
+func TestWindowsRouting(t *testing.T) {
+	h := newHarness(t)
+	h.win.out = "C:\\inetpub ok\npassword=hunter2fake\n"
+	cs, _ := h.session(t, h.tok["ops-bot"])
+
+	out, isErr := call(t, cs, ToolListHosts, nil)
+	if isErr || !strings.Contains(out, "iis-staging") || !strings.Contains(out, "os=windows") || !strings.Contains(out, "os=linux") {
+		t.Fatalf("list_hosts:\n%s", out)
+	}
+	// Shared tool on a Windows host goes to SSM, never to SSH.
+	out, isErr = call(t, cs, protocol.ToolReadFile, map[string]any{"host": "iis-staging", "path": `C:\inetpub\logs\LogFiles\W3SVC1\u_ex261209.log`})
+	if isErr || h.win.n() != 1 || h.live.n() != 0 {
+		t.Fatalf("read_file on windows: err=%v win=%d live=%d\n%s", isErr, h.win.n(), h.live.n(), out)
+	}
+	if strings.Contains(out, "hunter2fake") || !strings.Contains(out, "untrusted-output") {
+		t.Fatalf("windows output not redacted/fenced:\n%s", out)
+	}
+	// Windows-only tool.
+	if out, isErr = call(t, cs, ToolEventLog, map[string]any{"host": "iis-staging", "channel": "Security", "ids": []int{4624, 4625}}); isErr || h.win.n() != 2 {
+		t.Fatalf("event_log: %s", out)
+	}
+	if got := h.win.calls[1].Params["Ids"]; got != "4624,4625" {
+		t.Fatalf("ids = %q", got)
+	}
+	// Windows-only tool on Linux is refused before any contact.
+	if out, isErr = call(t, cs, ToolEventLog, map[string]any{"host": "web-staging"}); !isErr || !strings.Contains(out, "only available on Windows") {
+		t.Fatalf("event_log on linux: %s", out)
+	}
+	// Linux-only tools and the sandbox are refused on Windows.
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{protocol.ToolJournal, map[string]any{"host": "iis-staging"}},
+		{protocol.ToolDockerPS, map[string]any{"host": "iis-staging"}},
+		{ToolSandboxExec, map[string]any{"host": "iis-staging", "command": "grep x /targets"}},
+	} {
+		if out, isErr := call(t, cs, c.tool, c.args); !isErr {
+			t.Fatalf("%s on windows accepted: %s", c.tool, out)
+		}
+	}
+	// Path policy: outside windows_paths, credential stores, and path tricks.
+	for _, p := range []string{
+		`C:\Users\Administrator\NTUSER.DAT`,
+		`C:\Windows\System32\config\SAM`,
+		`\\?\C:\inetpub\x`,
+		`C:\inetpub\..\Windows\System32\config\SAM`,
+		`C:\inetpub\web.config:stream`,
+	} {
+		if out, isErr := call(t, cs, protocol.ToolReadFile, map[string]any{"host": "iis-staging", "path": p}); !isErr {
+			t.Fatalf("%s accepted: %s", p, out)
+		}
+	}
+	if h.win.n() != 2 {
+		t.Fatalf("refused calls reached the host: %d", h.win.n())
+	}
+	// Linux hosts reject Windows-only arguments.
+	if out, isErr := call(t, cs, protocol.ToolListDir, map[string]any{"host": "web-staging", "path": "/var/log", "sort": "modified"}); !isErr {
+		t.Fatalf("sort on linux accepted: %s", out)
+	}
+}
+
+func TestWindowsToolsNeedPolicy(t *testing.T) {
+	h := newHarness(t)
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	// Swap in a server with no Windows runner by calling through a narrow rule-less path:
+	// the harness always has one, so this checks the narrow token cannot reach Windows tools.
+	cs2, _ := h.session(t, h.tok["log-bot"])
+	if out, isErr := call(t, cs2, ToolEventLog, map[string]any{"host": "iis-staging"}); !isErr {
+		t.Fatalf("log-bot reached event_log: %s", out)
+	}
+	_ = cs
+	if h.win.n() != 0 {
+		t.Fatal("windows contacted")
 	}
 }

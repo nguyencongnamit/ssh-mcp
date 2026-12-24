@@ -101,6 +101,12 @@ More in the [quick start](docs/quickstart.md).
 
 No tool sends a raw command to a target. Full reference: [docs/tools.md](docs/tools.md).
 
+**Windows** (agentless, through fixed hash-pinned SSM documents) adds
+`event_log`, `services`, `scheduled_tasks`, `autoruns`, `local_accounts`,
+`defender_status` and `iis_overview`; read the trade-off in
+[docs/windows.md](docs/windows.md). For a host you think is compromised,
+use [forensic mode](docs/forensics.md) on a snapshot instead (Windows or Linux disks).
+
 ## Admin console
 
 Built into the binary, on its own listener: live activity, refusals, per-call

@@ -157,3 +157,30 @@ func TestGenericGroupAndSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsPaths(t *testing.T) {
+	p, err := Parse([]byte("rules: []\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.CheckWindowsPath("/c/inetpub/logs/logfiles/w3svc1/u_ex261209.log", false) || !p.CheckWindowsPath("/c/windows/temp/x.exe", false) {
+		t.Fatal("default windows allow missing")
+	}
+	if p.CheckWindowsPath("/c/users/administrator/ntuser.dat", false) || p.CheckWindowsPath("/c/windows/system32/config/sam", false) {
+		t.Fatal("default windows policy too wide")
+	}
+	p2, err := Parse([]byte("rules: []\nwindows_paths:\n  allow: [/c/users/]\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p2.CheckWindowsPath("/c/users/administrator/appdata/roaming/microsoft/windows/powershell/psreadline/consolehost_history.txt", false) {
+		t.Fatal("granted path refused")
+	}
+	if p2.CheckWindowsPath("/c/users/administrator/appdata/local/google/chrome/user data/default/login data", false) ||
+		p2.CheckWindowsPath("/c/users/administrator/appdata/roaming/microsoft/protect/s-1-5-21/x", false) {
+		t.Fatal("built-in windows deny bypassed")
+	}
+	if _, err := Parse([]byte("rules: []\nwindows_paths:\n  allow: ['C:\\Users\\']\n"), nil); err == nil {
+		t.Fatal("windows-style allow entry accepted")
+	}
+}

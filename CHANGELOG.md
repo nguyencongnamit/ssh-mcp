@@ -6,6 +6,28 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Windows hosts, agentless**: thirteen fixed SSM Command documents (PowerShell, `ENV_VAR` parameters,
+  hash-pinned per call) behind the existing tool names plus `event_log`, `services`, `scheduled_tasks`,
+  `autoruns`, `local_accounts`, `defender_status` and `iis_overview`. Windows path validation on the server
+  and on the host; `windows_paths` policy; IAM policy, document deploy script, `ssh-mcp windows documents`
+  and `ssh-mcp windows verify`. CI runs every script on Windows Server 2022 with hostile inputs.
+- **Forensic mode** (Windows and Linux evidence): `deploy/forensics/mount-evidence.sh` mounts NTFS, ext2/3/4
+  and XFS snapshot volumes, on partitions or LVM, read-only (kernel read-only device, no journal replay,
+  LVM without metadata writes, bindfs view that keeps owners, forensic helper floor `/forensics/` only,
+  custody log), `sandbox.tag_prefixes` mirrors `/forensics/` only on tagged hosts, and the
+  separate `forensic/` module builds `ssh-mcp-forensic` (EVTX and registry hive parsing, fuzzed).
+- Built-in deny list: Linux credential files anywhere in a path (shadow, host keys, TLS private dirs, btmp,
+  keytabs) for mounted evidence; Windows credential stores, memory files, unattend files and 8.3 short names;
+  multi-element `**/a/b` patterns. Redaction: ASP.NET machine keys, `ConvertTo-SecureString` literals,
+  `net user` passwords.
+
+### Security
+
+- Build with Go 1.26.12 (net/http and httputil fixes: GO-2026-7052, -7051, -7049, -7037, -6859) and
+  github.com/pkg/sftp v1.13.13 (GO-2026-7077: a data race on pipelined requests could crash the read-only SFTP helper).
+
 ## [0.2.0-rc.1] - 2026-11-03
 
 Release candidate. Not yet run on a production fleet; v0.2.0 waits for a

@@ -58,3 +58,80 @@ func TestDenyWinsOverAllow(t *testing.T) {
 		t.Fatal("root allow should allow other paths")
 	}
 }
+
+func TestWindowsEvidenceDenies(t *testing.T) {
+	p := Policy{Allow: []string{"/forensics/"}, Deny: Default().Deny}
+	root := "/forensics/case1/c"
+	deny := []string{
+		root + "/Windows/System32/config/SAM",
+		root + "/Windows/System32/config/SAM.LOG1",
+		root + "/WINDOWS/system32/CONFIG/security",
+		root + "/Windows/System32/config/RegBack/SAM",
+		root + "/Windows/NTDS/ntds.dit",
+		root + "/Users/Administrator/AppData/Roaming/Microsoft/Protect/S-1-5-21-1/abcd",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Credentials/ABC",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Vault/x",
+		root + "/Users/Administrator/AppData/Local/Google/Chrome/User Data/Default/Login Data",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Edge/User Data/Default/Network/Cookies",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Edge/User Data/Local State",
+		root + "/Users/a/AppData/Roaming/Mozilla/Firefox/Profiles/x.default/logins.json",
+		root + "/pagefile.sys", root + "/hiberfil.sys",
+		root + "/Windows/Panther/unattend.xml",
+		root + "/Users/ADMINI~1/AppData/Local/Google/Chrome/USERDA~1/Default/LOGIND~1",
+	}
+	for _, d := range deny {
+		if p.Allowed(d, false) {
+			t.Errorf("%s should be denied", d)
+		}
+	}
+	allow := []string{
+		root + "/Windows/System32/config/SYSTEM",
+		root + "/Windows/System32/config/SOFTWARE",
+		root + "/Windows/System32/winevt/Logs/Security.evtx",
+		root + "/inetpub/logs/LogFiles/W3SVC1/u_ex261209.log",
+		root + "/inetpub/wwwroot/site/web.config",
+		root + "/Users/Administrator/NTUSER.DAT",
+		root + "/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+	}
+	for _, a := range allow {
+		if !p.Allowed(a, false) {
+			t.Errorf("%s should be allowed", a)
+		}
+	}
+	// The Windows rules must not catch Linux paths with similar names.
+	lin := Default()
+	for _, a := range []string{"/etc/security/limits.conf", "/var/log/sam.log"} {
+		if !lin.Allowed(a, false) {
+			t.Errorf("%s should stay allowed on Linux", a)
+		}
+	}
+}
+
+func TestLinuxEvidenceDenies(t *testing.T) {
+	pol := Policy{Allow: []string{"/forensics/"}, Deny: Default().Deny}
+	ev := "/forensics/case-1/root"
+	for _, p := range []string{
+		ev + "/etc/shadow", ev + "/etc/gshadow-", ev + "/etc/security/opasswd",
+		ev + "/etc/ssh/ssh_host_ed25519_key", ev + "/etc/ssl/private/site.key",
+		ev + "/etc/ssl/private/x", ev + "/etc/letsencrypt/live/a/privkey.pem",
+		ev + "/var/log/btmp", ev + "/var/log/btmp.1", ev + "/etc/krb5.keytab",
+		ev + "/home/u/.ssh/id_ed25519", ev + "/root/.ssh/id_rsa", ev + "/srv/app/.env",
+	} {
+		if pol.Allowed(p, false) {
+			t.Errorf("%s allowed, want denied", p)
+		}
+	}
+	// What an investigation needs stays readable.
+	for _, p := range []string{
+		ev + "/var/log/auth.log", ev + "/var/log/secure", ev + "/var/log/journal/x/system.journal",
+		ev + "/etc/passwd", ev + "/etc/group", ev + "/etc/sudoers", ev + "/etc/sudoers.d/90-cloud",
+		ev + "/etc/ssh/sshd_config", ev + "/etc/ssh/ssh_host_ed25519_key.pub",
+		ev + "/root/.ssh/authorized_keys", ev + "/home/u/.bash_history", ev + "/etc/crontab",
+		ev + "/var/spool/cron/crontabs/root", ev + "/etc/systemd/system/x.service",
+		ev + "/etc/ld.so.preload", ev + "/var/log/wtmp", ev + "/var/log/lastlog",
+	} {
+		if !pol.Allowed(p, false) {
+			t.Errorf("%s denied, want allowed", p)
+		}
+	}
+}

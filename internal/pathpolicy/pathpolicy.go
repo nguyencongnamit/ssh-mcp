@@ -16,7 +16,10 @@ type Policy struct {
 	Allow []string `json:"allow" yaml:"allow"`
 	// Deny lists patterns. A pattern ending in "/" denies a whole subtree.
 	// A pattern starting with "**/" matches that glob against the final path
-	// element at any depth. Anything else is matched with path.Match against
+	// element at any depth; with more than one element ("**/a/b*") it matches
+	// that run of elements anywhere in the path and denies everything below.
+	// "**/" matching is case-insensitive (NTFS evidence mounted on Linux keeps
+	// Windows' mixed case). Anything else is matched with path.Match against
 	// the full path.
 	Deny []string `json:"deny" yaml:"deny"`
 }
@@ -37,7 +40,41 @@ func Default() Policy {
 			"**/id_rsa*", "**/id_ecdsa*", "**/id_ed25519*", "**/id_dsa*",
 			"**/.netrc", "**/.pgpass", "**/.my.cnf", "**/credentials",
 			"**/*.kdbx", "**/*secret*", "**/*password*", "**/*token*",
+			// Windows (offline evidence mounts and Windows targets):
+			// credential stores, password hashes and memory images.
+			// Linux evidence mounted under /forensics/<case>/<label>/: the absolute
+			// rules above only match the forensic host's own files.
+			"**/etc/shadow", "**/etc/shadow-", "**/etc/gshadow", "**/etc/gshadow-",
+			"**/etc/security/opasswd", "**/etc/ssh/ssh_host_*_key",
+			"**/etc/ssl/private", "**/etc/pki/tls/private", "**/etc/letsencrypt",
+			"**/var/log/btmp*", "**/*.keytab", "**/var/lib/sss/secrets",
+			"**/system32/config/sam*", "**/system32/config/security*",
+			"**/system32/config/regback/sam*", "**/system32/config/regback/security*",
+			"**/ntds.dit", "**/microsoft/protect", "**/microsoft/credentials", "**/microsoft/vault",
+			"**/user data/*/login data*", "**/user data/*/cookies*", "**/user data/*/network/cookies*",
+			"**/user data/*/web data*", "**/user data/local state",
+			"**/key4.db", "**/logins.json", "**/cookies.sqlite",
+			"**/pagefile.sys", "**/hiberfil.sys", "**/swapfile.sys",
+			"**/unattend*.xml", "**/autounattend.xml",
+			// NTFS 8.3 short names ("LOGIND~1") reach long-named files
+			// without matching the rules above.
+			"**/*~[0-9]*",
 		},
+	}
+}
+
+// DefaultWindows is the built-in policy for Windows hosts. Paths are in the
+// form winssm.CleanPath produces: "/c/inetpub/...", lower case. It covers
+// logs, IIS content and configuration, scheduled task XML and temp; user
+// profiles and ProgramData must be granted explicitly (windows_paths.allow).
+func DefaultWindows() Policy {
+	return Policy{
+		Allow: []string{
+			"/c/inetpub/", "/c/windows/system32/logfiles/", "/c/windows/logs/",
+			"/c/windows/system32/inetsrv/config/", "/c/windows/system32/tasks/",
+			"/c/windows/temp/", "/c/programdata/amazon/",
+		},
+		Deny: Default().Deny,
 	}
 }
 
@@ -81,6 +118,10 @@ func (pol Policy) denied(c string) bool {
 	lowerBase := strings.ToLower(base)
 	for _, d := range pol.Deny {
 		switch {
+		case strings.HasPrefix(d, "**/") && strings.Contains(strings.TrimPrefix(d, "**/"), "/"):
+			if matchRun(strings.ToLower(strings.TrimPrefix(d, "**/")), strings.ToLower(c)) {
+				return true
+			}
 		case strings.HasPrefix(d, "**/"):
 			pat := strings.ToLower(strings.TrimPrefix(d, "**/"))
 			if ok, _ := path.Match(pat, lowerBase); ok {
@@ -102,6 +143,27 @@ func (pol Policy) denied(c string) bool {
 			if ok, _ := path.Match(d, c); ok {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// matchRun reports whether the multi-element glob pat matches any run of
+// consecutive elements of the cleaned absolute path c. A match on a prefix
+// of c also denies everything below it.
+func matchRun(pat, c string) bool {
+	pe := strings.Split(strings.Trim(pat, "/"), "/")
+	el := strings.Split(strings.TrimPrefix(c, "/"), "/")
+	for i := 0; i+len(pe) <= len(el); i++ {
+		ok := true
+		for j, p := range pe {
+			if m, _ := path.Match(p, el[i+j]); !m {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
 		}
 	}
 	return false

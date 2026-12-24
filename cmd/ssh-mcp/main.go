@@ -51,6 +51,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/server"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
 	"github.com/nguyencongnamit/ssh-mcp/internal/transport"
+	"github.com/nguyencongnamit/ssh-mcp/internal/winssm"
 )
 
 var version = "dev"
@@ -63,7 +64,7 @@ func main() {
 }
 
 func usage() error {
-	return errors.New("usage: ssh-mcp serve|ca init|ca pubkey|token create|token list|token revoke|kill|unkill|audit keygen|audit verify|audit tail|policy check|console passwd|version")
+	return errors.New("usage: ssh-mcp serve|ca init|ca pubkey|token create|token list|token revoke|kill|unkill|audit keygen|audit verify|audit tail|policy check|console passwd|windows documents|windows verify|version")
 }
 
 func run(args []string) error {
@@ -72,12 +73,16 @@ func run(args []string) error {
 	}
 	cmd, rest := args[0], args[1:]
 	sub := ""
-	if len(rest) > 0 && (cmd == "ca" || cmd == "token" || cmd == "audit" || cmd == "policy" || cmd == "console") {
+	if len(rest) > 0 && (cmd == "ca" || cmd == "token" || cmd == "audit" || cmd == "policy" || cmd == "console" || cmd == "windows") {
 		sub, rest = rest[0], rest[1:]
 	}
 	switch cmd + " " + sub {
 	case "serve ":
 		return serve(rest)
+	case "windows documents":
+		return windowsDocuments(rest)
+	case "windows verify":
+		return windowsVerify(rest)
 	case "version ":
 		fmt.Println(version)
 		return nil
@@ -408,6 +413,19 @@ func serve(args []string) error {
 	}
 	inv := &inventory.Cached{Src: sources, TTL: 2 * time.Minute}
 
+	var winRunner *winssm.Runner
+	if cfg.Windows.Enabled {
+		prefix := cfg.Windows.DocumentPrefix
+		if prefix == "" {
+			prefix = winssm.DefaultPrefix
+		}
+		if !winssm.ValidPrefix(prefix) {
+			return fmt.Errorf("windows.document_prefix %q is invalid", prefix)
+		}
+		winRunner = &winssm.Runner{Prefix: prefix, Wait: time.Duration(cfg.Windows.WaitSeconds) * time.Second}
+		log.Info("windows hosts on", "document_prefix", prefix, "documents", len(winssm.Docs))
+	}
+
 	dialer := transport.Auto{}
 	if cfg.Transport.SSM {
 		dialer.SSM = &transport.SSM{}
@@ -432,13 +450,16 @@ func serve(args []string) error {
 		Log:       log,
 		Version:   version,
 	}
+	if winRunner != nil {
+		srv.Windows = winRunner
+	}
 	if cfg.Sandbox.Enabled {
-		if err := sandbox.CheckPrefixes(cfg.Sandbox.Prefixes, pol.Paths.Allow); err != nil {
+		if err := sandbox.CheckPrefixes(cfg.AllSandboxPrefixes(), pol.Paths.Allow); err != nil {
 			return err
 		}
 		m := &sandbox.Mirrors{
 			Root: cfg.DataDir + "/mirrors", StateDir: cfg.DataDir + "/mirror-keys",
-			Prefixes: cfg.Sandbox.Prefixes, KnownHosts: cfg.KnownHosts, CA: authority, Log: log,
+			Prefixes: cfg.Sandbox.Prefixes, TagPrefixes: cfg.Sandbox.TagPrefixes, KnownHosts: cfg.KnownHosts, CA: authority, Log: log,
 			DirectSource: cfg.SourceAddress, Jump: cfg.Transport.Jump, IdleTimeout: 10 * time.Minute,
 			Allowed: func(ctx context.Context) bool {
 				off, _, err := st.IsDisabled(ctx, store.GlobalKill)
@@ -456,7 +477,7 @@ func serve(args []string) error {
 		defer m.Close()
 		srv.Mirrors = m
 		reloader.Mirrors = m
-		reloader.SandboxPrefixes = cfg.Sandbox.Prefixes
+		reloader.SandboxPrefixes = cfg.AllSandboxPrefixes()
 		runner := sandbox.NewRunner(cfg.Sandbox.MaxConcurrent)
 		if err := runner.DetectFeatures(); err != nil {
 			return err
@@ -576,4 +597,84 @@ func serve(args []string) error {
 		return nil
 	}
 	return err
+}
+
+// windowsDocuments writes the SSM Command documents this binary pins, one
+// JSON file per tool, plus hashes.txt, for an AWS admin to create.
+func windowsDocuments(args []string) error {
+	fs := flag.NewFlagSet("windows documents", flag.ExitOnError)
+	out := fs.String("out", "", "directory to write <name>.json files into")
+	prefix := fs.String("prefix", winssm.DefaultPrefix, "document name prefix")
+	fs.Parse(args) //nolint:errcheck
+	if *out == "" {
+		return errors.New("-out is required")
+	}
+	sums, err := winssm.WriteDocuments(*out, *prefix)
+	if err != nil {
+		return err
+	}
+	fmt.Print(sums)
+	fmt.Fprintf(os.Stderr, "Wrote %d documents to %s (version %s). Create them with deploy/windows/deploy-documents.sh.\n", len(winssm.Docs), *out, version)
+	return nil
+}
+
+// windowsVerify compares each document in AWS, in every account/region that
+// holds an inventoried Windows host, with the hash this binary pins.
+func windowsVerify(args []string) error {
+	cfg, err := loadConfig("windows verify", args, nil)
+	if err != nil {
+		return err
+	}
+	prefix := cfg.Windows.DocumentPrefix
+	if prefix == "" {
+		prefix = winssm.DefaultPrefix
+	}
+	var sources inventory.Multi
+	if cfg.Inventory.Static != "" {
+		s, err := inventory.LoadStatic(cfg.Inventory.Static)
+		if err != nil {
+			return err
+		}
+		sources = append(sources, s)
+	}
+	for _, e := range cfg.Inventory.EC2 {
+		sources = append(sources, &inventory.EC2{Region: e.Region, Profile: e.Profile})
+	}
+	ctx := context.Background()
+	hosts, err := sources.Hosts(ctx)
+	if err != nil {
+		return err
+	}
+	r := &winssm.Runner{Prefix: prefix}
+	seen := map[string]bool{}
+	bad := 0
+	for _, h := range hosts {
+		if !h.IsWindows() {
+			continue
+		}
+		key := h.Region + "|" + h.Profile
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		for _, d := range winssm.Docs {
+			want, _ := d.Hash()
+			got, ver, err := r.DescribeHash(ctx, h, d)
+			state := "ok"
+			switch {
+			case err != nil:
+				state, bad = "error: "+err.Error(), bad+1
+			case got != want:
+				state, bad = "MISMATCH (aws "+got+")", bad+1
+			}
+			fmt.Printf("%-12s %-14s %-28s v%-3s %s\n", h.Region, h.Profile, d.Name(prefix), ver, state)
+		}
+	}
+	if len(seen) == 0 {
+		fmt.Println("no Windows hosts in the inventory")
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d document(s) missing or not the version this binary pins; calls to them will be refused by SSM", bad)
+	}
+	return nil
 }

@@ -42,10 +42,13 @@ var (
 // refresh, and a false answer unmounts everything. Every certificate issued
 // is reported through OnIssue so it lands in the audit log.
 type Mirrors struct {
-	Root         string   // e.g. /var/lib/ssh-mcp/mirrors
-	StateDir     string   // key/cert files, 0700
-	Prefixes     []string // remote directories to mirror, e.g. /var/log/
-	KnownHosts   string   // known_hosts file keyed by host ID
+	Root     string   // e.g. /var/lib/ssh-mcp/mirrors
+	StateDir string   // key/cert files, 0700
+	Prefixes []string // remote directories to mirror, e.g. /var/log/
+	// TagPrefixes adds directories for hosts carrying a tag, e.g. /forensics/
+	// only on hosts tagged role=forensics. Other hosts never mount them.
+	TagPrefixes  []TagPrefix
+	KnownHosts   string // known_hosts file keyed by host ID
 	CA           *ca.CA
 	DirectSource string // certificate source-address for direct hosts
 	// Jump, when set, reaches jump-transport hosts through the bastion.
@@ -102,7 +105,7 @@ func (m *Mirrors) Ensure(ctx context.Context, h inventory.Host) (string, error) 
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	root := filepath.Join(m.Root, h.ID)
-	if st.mounted && m.allMounted(h.ID) {
+	if st.mounted && m.allMounted(h) {
 		st.lastUsed = time.Now()
 		return root, nil
 	}
@@ -110,7 +113,7 @@ func (m *Mirrors) Ensure(ctx context.Context, h inventory.Host) (string, error) 
 		return "", err
 	}
 	st.certAt = time.Now()
-	for _, p := range m.Prefixes {
+	for _, p := range m.PrefixesFor(h) {
 		mnt := m.mountpoint(h.ID, p)
 		if isMountpoint(mnt) {
 			continue
@@ -147,9 +150,9 @@ func (m *Mirrors) mountpoint(id, prefix string) string {
 	return filepath.Join(m.Root, id, filepath.FromSlash(strings.Trim(prefix, "/")))
 }
 
-func (m *Mirrors) allMounted(id string) bool {
-	for _, p := range m.Prefixes {
-		if !isMountpoint(m.mountpoint(id, p)) {
+func (m *Mirrors) allMounted(h inventory.Host) bool {
+	for _, p := range m.PrefixesFor(h) {
+		if !isMountpoint(m.mountpoint(h.ID, p)) {
 			return false
 		}
 	}
@@ -379,10 +382,39 @@ func (m *Mirrors) Close() {
 	}
 }
 
+// unmountHost unmounts every prefix that any host could have, so a host
+// whose tags changed since it was mounted is still fully unmounted.
 func (m *Mirrors) unmountHost(id string) {
-	for _, p := range m.Prefixes {
+	for _, p := range m.AllPrefixes() {
 		unmount(m.mountpoint(id, p))
 	}
+}
+
+// TagPrefix mirrors extra directories on hosts whose tag Tag equals Value.
+type TagPrefix struct {
+	Tag      string   `yaml:"tag"`
+	Value    string   `yaml:"value"`
+	Prefixes []string `yaml:"prefixes"`
+}
+
+// PrefixesFor returns the directories mirrored for h.
+func (m *Mirrors) PrefixesFor(h inventory.Host) []string {
+	out := append([]string(nil), m.Prefixes...)
+	for _, tp := range m.TagPrefixes {
+		if tp.Tag != "" && h.Tags[tp.Tag] == tp.Value {
+			out = append(out, tp.Prefixes...)
+		}
+	}
+	return out
+}
+
+// AllPrefixes returns every directory any host may mirror.
+func (m *Mirrors) AllPrefixes() []string {
+	out := append([]string(nil), m.Prefixes...)
+	for _, tp := range m.TagPrefixes {
+		out = append(out, tp.Prefixes...)
+	}
+	return out
 }
 
 func unmount(mnt string) {
