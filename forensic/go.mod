@@ -1,6 +1,6 @@
 module github.com/nguyencongnamit/ssh-mcp/forensic
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/Velocidex/ordereddict v0.0.0-20261126150131-14d40b7b2eba
