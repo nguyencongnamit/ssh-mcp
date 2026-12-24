@@ -14,6 +14,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/alerts"
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
+	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/transport"
 )
 
@@ -47,6 +48,15 @@ type Config struct {
 		Direct bool                  `yaml:"direct"`
 		Jump   *transport.JumpConfig `yaml:"jump"`
 	} `yaml:"transport"`
+	// Windows reaches Windows EC2 hosts through fixed SSM Command documents
+	// (nothing installed on the host). See docs/windows.md.
+	Windows struct {
+		Enabled bool `yaml:"enabled"`
+		// DocumentPrefix names the documents, default "ssh-mcp-win-".
+		DocumentPrefix string `yaml:"document_prefix"`
+		// WaitSeconds bounds one call (send, run, poll), default 150.
+		WaitSeconds int `yaml:"wait_seconds"`
+	} `yaml:"windows"`
 	Console struct {
 		// Listen enables the admin web console, e.g. 127.0.0.1:8444. Keep it
 		// off the network the agents use; reach it over SSM port forwarding
@@ -58,9 +68,12 @@ type Config struct {
 		Timezone string `yaml:"timezone"`
 	} `yaml:"console"`
 	Sandbox struct {
-		Enabled       bool     `yaml:"enabled"`
-		Prefixes      []string `yaml:"prefixes"`
-		MaxConcurrent int      `yaml:"max_concurrent"`
+		Enabled  bool     `yaml:"enabled"`
+		Prefixes []string `yaml:"prefixes"`
+		// TagPrefixes mirrors extra directories only on hosts with a tag,
+		// e.g. {tag: role, value: forensics, prefixes: [/forensics/]}.
+		TagPrefixes   []sandbox.TagPrefix `yaml:"tag_prefixes"`
+		MaxConcurrent int                 `yaml:"max_concurrent"`
 		// Cgroups: "auto" (use if delegated, warn otherwise), "required", "off".
 		Cgroups string `yaml:"cgroups"`
 	} `yaml:"sandbox"`
@@ -129,7 +142,24 @@ func Load(path string) (*Config, error) {
 	if len(c.Sandbox.Prefixes) == 0 {
 		c.Sandbox.Prefixes = []string{"/var/log/", "/etc/"}
 	}
+	if c.Windows.WaitSeconds < 0 || c.Windows.WaitSeconds > 900 {
+		return nil, errors.New("windows.wait_seconds must be 0-900")
+	}
+	for i, tp := range c.Sandbox.TagPrefixes {
+		if tp.Tag == "" || tp.Value == "" || len(tp.Prefixes) == 0 {
+			return nil, fmt.Errorf("sandbox.tag_prefixes[%d] needs tag, value and prefixes", i)
+		}
+	}
 	return &c, nil
+}
+
+// AllSandboxPrefixes is every directory the sandbox may mirror on any host.
+func (c *Config) AllSandboxPrefixes() []string {
+	out := append([]string(nil), c.Sandbox.Prefixes...)
+	for _, tp := range c.Sandbox.TagPrefixes {
+		out = append(out, tp.Prefixes...)
+	}
+	return out
 }
 
 // DBPath is the SQLite file.

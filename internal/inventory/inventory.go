@@ -36,7 +36,16 @@ type Host struct {
 	Region  string `yaml:"region,omitempty" json:"region,omitempty"`
 	// Profile/RoleARN select AWS credentials for multi-account setups.
 	Profile string `yaml:"profile,omitempty" json:"-"`
+	// OS is "linux" (default) or "windows". Windows hosts are reached only
+	// through fixed SSM Command documents (internal/winssm), never SSH.
+	OS string `yaml:"os,omitempty" json:"os,omitempty"`
 }
+
+// OSWindows marks a Windows host.
+const OSWindows = "windows"
+
+// IsWindows reports whether h is a Windows host.
+func (h Host) IsWindows() bool { return h.OS == OSWindows }
 
 // Source returns the current hosts.
 type Source interface {
@@ -71,6 +80,15 @@ func LoadStatic(path string) (*Static, error) {
 		seen[h.ID] = true
 		if h.Transport == "" {
 			doc.Hosts[i].Transport = "ssm"
+		}
+		switch doc.Hosts[i].OS {
+		case "", "linux":
+		case OSWindows:
+			if doc.Hosts[i].Transport != "ssm" {
+				return nil, fmt.Errorf("%s: windows host %q must use the ssm transport", path, h.ID)
+			}
+		default:
+			return nil, fmt.Errorf("%s: host %q: unknown os %q (linux or windows)", path, h.ID, h.OS)
 		}
 		switch doc.Hosts[i].Transport {
 		case "direct", "jump":

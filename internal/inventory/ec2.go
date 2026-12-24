@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -24,7 +25,9 @@ type ec2Out struct {
 	Reservations []struct {
 		Instances []struct {
 			InstanceID string `json:"InstanceId"`
-			Tags       []struct {
+			// Platform is "windows" for Windows instances and absent otherwise.
+			Platform string `json:"Platform"`
+			Tags     []struct {
 				Key, Value string
 			} `json:"Tags"`
 		} `json:"Instances"`
@@ -82,9 +85,13 @@ func parseEC2(out []byte, region, profile string) ([]Host, error) {
 			if name == "" {
 				name = in.InstanceID
 			}
+			osName := "linux"
+			if strings.EqualFold(in.Platform, "windows") {
+				osName = OSWindows
+			}
 			hosts = append(hosts, Host{
 				ID: in.InstanceID, Name: name, Tags: tags,
-				Transport: "ssm", Region: region, Profile: profile,
+				Transport: "ssm", Region: region, Profile: profile, OS: osName,
 			})
 		}
 	}

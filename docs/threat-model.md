@@ -50,6 +50,24 @@ misuse visible.
 - On bubblewrap < 0.7 the sandbox `/tmp` has no size flag; cgroup `memory.max`
   bounds it.
 
+## Windows hosts
+
+Windows targets are agentless: fixed SSM Command documents run as `SYSTEM`.
+The host OS does not enforce read-only; IAM (only `ssh-mcp-win-*` documents,
+AWS-owned documents denied), typed `ENV_VAR` parameters, per-call hash
+pinning and linted read-only scripts do. A defect in a document script is a
+`SYSTEM`-level defect. Output passes through SSM command history before the
+server's redaction; scripts redact common secrets first. Details and the
+full layer table: [windows.md](windows.md).
+
+## Forensic hosts
+
+Offline evidence (NTFS volumes from snapshots) is mounted read-only with the
+block device set read-only in the kernel, on an ordinary Linux target. The
+parsers for event logs and registry hives run only inside the sandbox.
+Known gap: attacker-planted NTFS hard links defeat name-based deny rules.
+See [forensics.md](forensics.md).
+
 ## Independent review
 
 An adversarial review before the first release found 13 issues (sandbox glob

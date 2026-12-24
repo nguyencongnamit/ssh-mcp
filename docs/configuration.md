@@ -31,6 +31,21 @@
 
 Full example: [`deploy/ssh-mcp.example.yaml`](../deploy/ssh-mcp.example.yaml).
 
+### Windows and forensic hosts
+
+```yaml
+windows:
+  enabled: true                  # Windows EC2 hosts through fixed SSM documents (docs/windows.md)
+  document_prefix: ssh-mcp-win-  # default
+  wait_seconds: 150              # bound on one call
+sandbox:
+  tag_prefixes:                  # extra mirrored directories, only on hosts with the tag
+    - { tag: role, value: forensics, prefixes: [/forensics/] }
+```
+
+`policy.yaml` takes `windows_paths` (lower-case `/c/dir/` form) next to
+`paths`; see [windows.md](windows.md#paths) and [forensics.md](forensics.md).
+
 ## `policy.yaml`
 
 Deny by default. A call is allowed when one rule matches caller, host and tool.

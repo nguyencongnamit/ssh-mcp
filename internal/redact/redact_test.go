@@ -32,6 +32,10 @@ func TestRedactsKnownSecrets(t *testing.T) {
 		"--token space":  {"cli --token abcNotReal999 run", "abcNotReal999"},
 		"env then space": {"DB_PASS hunter2hunter2", "hunter2hunter2"},
 		"pgpassword":     {"PGPASSWORD hunter2 psql", "hunter2"},
+		"machine key":    {`<machineKey validationKey="AB12CD34EF56AB12CD34EF56AB12CD34EF56AB12" decryptionKey="0011223344556677" />`, "AB12CD34EF56"},
+		"decryption key": {`<machineKey decryptionKey="0011223344556677AABB" validation="SHA1"/>`, "0011223344556677AABB"},
+		"securestring":   {`$p = ConvertTo-SecureString 'NotReal!Pass1' -AsPlainText -Force`, "NotReal!Pass1"},
+		"net user":       {`net user backdoor NotReal!Pass1 /add`, "NotReal!Pass1"},
 		"high entropy":   {"session Zx9Qm2Lp7Rt4Vw8Ky1Nb5Hc3Jd6Fg0Sa2Ue in log", "Zx9Qm2Lp7Rt4Vw8Ky1Nb5Hc3Jd6Fg0Sa2Ue"},
 	}
 	for name, c := range cases {

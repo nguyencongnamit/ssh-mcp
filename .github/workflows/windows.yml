@@ -1,0 +1,66 @@
+name: Windows and forensics
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-scripts:
+    name: Windows documents on Server 2022 (PowerShell 5.1)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Unit tests (winssm)
+        run: go test -count=1 ./internal/winssm/ ./internal/pathpolicy/ ./internal/policy/
+      - name: Install IIS (for iis_overview)
+        shell: powershell
+        run: Install-WindowsFeature -Name Web-Server | Out-Null
+      - name: Generate documents
+        run: go run ./testbed/windows/gendocs -out "${{ runner.temp }}\docs"
+      - name: Run every document script, including hostile inputs
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File testbed\windows\run-scripts.ps1 -Docs "${{ runner.temp }}\docs"
+
+  forensics:
+    name: Forensic mount and parser (Ubuntu 24.04, NTFS image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: forensic/go.mod, cache: true, cache-dependency-path: forensic/go.sum }
+      - name: Parser tests
+        working-directory: forensic
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race -count=1 ./...
+          go test ./evtxq -run '^$' -fuzz FuzzScan -fuzztime 30s
+          go test ./hive -run '^$' -fuzz FuzzWalk -fuzztime 30s
+      - name: govulncheck (forensic module)
+        working-directory: forensic
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Build ssh-mcp-forensic
+        working-directory: forensic
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o ssh-mcp-forensic ./cmd/ssh-mcp-forensic
+          sudo install -m 0755 ssh-mcp-forensic /usr/local/bin/
+      - name: Mount an NTFS evidence image and check it is read-only
+        run: |
+          export EVTX_DIR=$(cd forensic && go list -m -f '{{.Dir}}' www.velocidex.com/golang/evtx)
+          export HIVE_DIR=$(cd forensic && go list -m -f '{{.Dir}}' www.velocidex.com/golang/regparser)
+          sudo -E bash testbed/forensics/ci-mount.sh

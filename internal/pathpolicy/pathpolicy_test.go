@@ -58,3 +58,51 @@ func TestDenyWinsOverAllow(t *testing.T) {
 		t.Fatal("root allow should allow other paths")
 	}
 }
+
+func TestWindowsEvidenceDenies(t *testing.T) {
+	p := Policy{Allow: []string{"/forensics/"}, Deny: Default().Deny}
+	root := "/forensics/case1/c"
+	deny := []string{
+		root + "/Windows/System32/config/SAM",
+		root + "/Windows/System32/config/SAM.LOG1",
+		root + "/WINDOWS/system32/CONFIG/security",
+		root + "/Windows/System32/config/RegBack/SAM",
+		root + "/Windows/NTDS/ntds.dit",
+		root + "/Users/Administrator/AppData/Roaming/Microsoft/Protect/S-1-5-21-1/abcd",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Credentials/ABC",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Vault/x",
+		root + "/Users/Administrator/AppData/Local/Google/Chrome/User Data/Default/Login Data",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Edge/User Data/Default/Network/Cookies",
+		root + "/Users/Administrator/AppData/Local/Microsoft/Edge/User Data/Local State",
+		root + "/Users/a/AppData/Roaming/Mozilla/Firefox/Profiles/x.default/logins.json",
+		root + "/pagefile.sys", root + "/hiberfil.sys",
+		root + "/Windows/Panther/unattend.xml",
+		root + "/Users/ADMINI~1/AppData/Local/Google/Chrome/USERDA~1/Default/LOGIND~1",
+	}
+	for _, d := range deny {
+		if p.Allowed(d, false) {
+			t.Errorf("%s should be denied", d)
+		}
+	}
+	allow := []string{
+		root + "/Windows/System32/config/SYSTEM",
+		root + "/Windows/System32/config/SOFTWARE",
+		root + "/Windows/System32/winevt/Logs/Security.evtx",
+		root + "/inetpub/logs/LogFiles/W3SVC1/u_ex261209.log",
+		root + "/inetpub/wwwroot/site/web.config",
+		root + "/Users/Administrator/NTUSER.DAT",
+		root + "/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+	}
+	for _, a := range allow {
+		if !p.Allowed(a, false) {
+			t.Errorf("%s should be allowed", a)
+		}
+	}
+	// The Windows rules must not catch Linux paths with similar names.
+	lin := Default()
+	for _, a := range []string{"/etc/security/limits.conf", "/var/log/sam.log"} {
+		if !lin.Allowed(a, false) {
+			t.Errorf("%s should stay allowed on Linux", a)
+		}
+	}
+}

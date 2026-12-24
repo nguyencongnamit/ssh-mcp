@@ -1,0 +1,4 @@
+{
+  "allow": ["/var/log/", "/etc/", "/forensics/"],
+  "deny": []
+}

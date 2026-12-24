@@ -55,6 +55,10 @@ func Default() *Redactor {
 			r("sshpass-p", `\bsshpass\b[^\n]*?\s-p\s*([^\s]+)`, 1),
 			r("flag-secret", `(?i)--(password|passwd|pass|secret|token|api-?key|access-key|secret-key)(=|\s+)([^\s"']+)`, 3),
 			r("env-space", `\b([A-Z0-9_]*(PASS|PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY)[A-Z0-9_]*)[ \t]+([^\s=:]\S*)`, 3),
+			// Windows / ASP.NET.
+			r("aspnet-machine-key", `(?i)\b(validationKey|decryptionKey)\s*=\s*["']?([^"'\s>]{8,})`, 2),
+			r("securestring-literal", `(?i)ConvertTo-SecureString\s+(?:-String\s+)?["']([^"'\n]+)["']`, 1),
+			r("net-user-password", `(?i)\bnet1?(?:\.exe)?\s+user\s+[^\s/]+\s+([^\s/*][^\s]*)`, 1),
 			r("shadow-hash", `\$(1|2[abxy]?|5|6|y|gy|7)\$[^\s:$]*\$[A-Za-z0-9./]{8,}`, 0),
 		},
 	}

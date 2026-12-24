@@ -23,6 +23,12 @@ Adding a live tool means adding a schema in `internal/protocol`, a fixed argv
 in `internal/helper`, and attack tests. No tool accepts a raw command for a
 target.
 
+Windows hosts run a different set of fixed documents for the same tool
+names, plus Windows-only tools (`event_log`, `services`, `scheduled_tasks`,
+`autoruns`, `local_accounts`, `defender_status`, `iis_overview`); see
+[windows.md](windows.md). Offline Windows evidence is read on a forensic
+Linux host; see [forensics.md](forensics.md).
+
 ## Docker tools
 
 `docker_ps` and `docker_logs` work only on hosts bootstrapped with

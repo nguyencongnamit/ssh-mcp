@@ -63,6 +63,9 @@ type Rule struct {
 type Policy struct {
 	Rules []Rule            `yaml:"rules"`
 	Paths pathpolicy.Policy `yaml:"paths"`
+	// WindowsPaths applies to Windows hosts, in "/c/dir/file" form
+	// (lower case). Defaults to pathpolicy.DefaultWindows().
+	WindowsPaths pathpolicy.Policy `yaml:"windows_paths"`
 
 	limiter *limiter
 }
@@ -152,6 +155,15 @@ func Parse(b []byte, knownTools []string) (*Policy, error) {
 	}
 	// The built-in deny list always applies.
 	p.Paths.Deny = append(p.Paths.Deny, pathpolicy.Default().Deny...)
+	if len(p.WindowsPaths.Allow) == 0 {
+		p.WindowsPaths.Allow = pathpolicy.DefaultWindows().Allow
+	}
+	for i, a := range p.WindowsPaths.Allow {
+		if !strings.HasPrefix(a, "/") || strings.ToLower(a) != a || !strings.HasSuffix(a, "/") {
+			return nil, fmt.Errorf("policy windows_paths.allow[%d] %q: use lower case /c/dir/ form ending in /", i, a)
+		}
+	}
+	p.WindowsPaths.Deny = append(p.WindowsPaths.Deny, pathpolicy.DefaultWindows().Deny...)
 	p.limiter = newLimiter()
 	return &p, nil
 }
@@ -295,6 +307,11 @@ func (p *Policy) Check(id identity.Identity, host inventory.Host, tool string) D
 
 // CheckPath applies the server-side path rules.
 func (p *Policy) CheckPath(path string, isDir bool) bool { return p.Paths.Allowed(path, isDir) }
+
+// CheckWindowsPath applies the Windows path rules to a winssm policy path.
+func (p *Policy) CheckWindowsPath(path string, isDir bool) bool {
+	return p.WindowsPaths.Allowed(strings.ToLower(path), isDir)
+}
 
 // ---------------------------------------------------------------- rate limit
 
