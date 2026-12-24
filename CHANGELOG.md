@@ -13,10 +13,13 @@ All notable changes are documented here. The format follows
   `autoruns`, `local_accounts`, `defender_status` and `iis_overview`. Windows path validation on the server
   and on the host; `windows_paths` policy; IAM policy, document deploy script, `ssh-mcp windows documents`
   and `ssh-mcp windows verify`. CI runs every script on Windows Server 2022 with hostile inputs.
-- **Forensic mode**: `deploy/forensics/mount-evidence.sh` mounts snapshot volumes read-only (kernel
-  read-only device, custody log), `sandbox.tag_prefixes` mirrors `/forensics/` only on tagged hosts, and the
+- **Forensic mode** (Windows and Linux evidence): `deploy/forensics/mount-evidence.sh` mounts NTFS, ext2/3/4
+  and XFS snapshot volumes, on partitions or LVM, read-only (kernel read-only device, no journal replay,
+  LVM without metadata writes, bindfs view that keeps owners, forensic helper floor `/forensics/` only,
+  custody log), `sandbox.tag_prefixes` mirrors `/forensics/` only on tagged hosts, and the
   separate `forensic/` module builds `ssh-mcp-forensic` (EVTX and registry hive parsing, fuzzed).
-- Built-in deny list: Windows credential stores, memory files, unattend files and 8.3 short names;
+- Built-in deny list: Linux credential files anywhere in a path (shadow, host keys, TLS private dirs, btmp,
+  keytabs) for mounted evidence; Windows credential stores, memory files, unattend files and 8.3 short names;
   multi-element `**/a/b` patterns. Redaction: ASP.NET machine keys, `ConvertTo-SecureString` literals,
   `net user` passwords.
 

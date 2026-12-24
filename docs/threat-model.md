@@ -62,10 +62,10 @@ full layer table: [windows.md](windows.md).
 
 ## Forensic hosts
 
-Offline evidence (NTFS volumes from snapshots) is mounted read-only with the
+Offline evidence (NTFS, ext and XFS volumes from snapshots, LVM included) is mounted read-only with the
 block device set read-only in the kernel, on an ordinary Linux target. The
 parsers for event logs and registry hives run only inside the sandbox.
-Known gap: attacker-planted NTFS hard links defeat name-based deny rules.
+The forensic helper floor allows `/forensics/` only, so absolute symlinks inside evidence cannot reach the forensic host's own files. Known gap: attacker-planted hard links defeat name-based deny rules.
 See [forensics.md](forensics.md).
 
 ## Independent review

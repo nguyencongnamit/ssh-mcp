@@ -42,6 +42,12 @@ func Default() Policy {
 			"**/*.kdbx", "**/*secret*", "**/*password*", "**/*token*",
 			// Windows (offline evidence mounts and Windows targets):
 			// credential stores, password hashes and memory images.
+			// Linux evidence mounted under /forensics/<case>/<label>/: the absolute
+			// rules above only match the forensic host's own files.
+			"**/etc/shadow", "**/etc/shadow-", "**/etc/gshadow", "**/etc/gshadow-",
+			"**/etc/security/opasswd", "**/etc/ssh/ssh_host_*_key",
+			"**/etc/ssl/private", "**/etc/pki/tls/private", "**/etc/letsencrypt",
+			"**/var/log/btmp*", "**/*.keytab", "**/var/lib/sss/secrets",
 			"**/system32/config/sam*", "**/system32/config/security*",
 			"**/system32/config/regback/sam*", "**/system32/config/regback/security*",
 			"**/ntds.dit", "**/microsoft/protect", "**/microsoft/credentials", "**/microsoft/vault",

@@ -35,7 +35,7 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File testbed\windows\run-scripts.ps1 -Docs "${{ runner.temp }}\docs"
 
   forensics:
-    name: Forensic mount and parser (Ubuntu 24.04, NTFS image)
+    name: Forensic mounts (NTFS, ext4, XFS, LVM) and parser
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -59,7 +59,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -o ssh-mcp-forensic ./cmd/ssh-mcp-forensic
           sudo install -m 0755 ssh-mcp-forensic /usr/local/bin/
-      - name: Mount an NTFS evidence image and check it is read-only
+      - name: Mount NTFS, ext4, XFS and LVM evidence images and check they are read-only
         run: |
           export EVTX_DIR=$(cd forensic && go list -m -f '{{.Dir}}' www.velocidex.com/golang/evtx)
           export HIVE_DIR=$(cd forensic && go list -m -f '{{.Dir}}' www.velocidex.com/golang/regparser)

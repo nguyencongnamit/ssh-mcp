@@ -106,3 +106,32 @@ func TestWindowsEvidenceDenies(t *testing.T) {
 		}
 	}
 }
+
+func TestLinuxEvidenceDenies(t *testing.T) {
+	pol := Policy{Allow: []string{"/forensics/"}, Deny: Default().Deny}
+	ev := "/forensics/case-1/root"
+	for _, p := range []string{
+		ev + "/etc/shadow", ev + "/etc/gshadow-", ev + "/etc/security/opasswd",
+		ev + "/etc/ssh/ssh_host_ed25519_key", ev + "/etc/ssl/private/site.key",
+		ev + "/etc/ssl/private/x", ev + "/etc/letsencrypt/live/a/privkey.pem",
+		ev + "/var/log/btmp", ev + "/var/log/btmp.1", ev + "/etc/krb5.keytab",
+		ev + "/home/u/.ssh/id_ed25519", ev + "/root/.ssh/id_rsa", ev + "/srv/app/.env",
+	} {
+		if pol.Allowed(p, false) {
+			t.Errorf("%s allowed, want denied", p)
+		}
+	}
+	// What an investigation needs stays readable.
+	for _, p := range []string{
+		ev + "/var/log/auth.log", ev + "/var/log/secure", ev + "/var/log/journal/x/system.journal",
+		ev + "/etc/passwd", ev + "/etc/group", ev + "/etc/sudoers", ev + "/etc/sudoers.d/90-cloud",
+		ev + "/etc/ssh/sshd_config", ev + "/etc/ssh/ssh_host_ed25519_key.pub",
+		ev + "/root/.ssh/authorized_keys", ev + "/home/u/.bash_history", ev + "/etc/crontab",
+		ev + "/var/spool/cron/crontabs/root", ev + "/etc/systemd/system/x.service",
+		ev + "/etc/ld.so.preload", ev + "/var/log/wtmp", ev + "/var/log/lastlog",
+	} {
+		if !pol.Allowed(p, false) {
+			t.Errorf("%s denied, want allowed", p)
+		}
+	}
+}

@@ -105,7 +105,7 @@ No tool sends a raw command to a target. Full reference: [docs/tools.md](docs/to
 `event_log`, `services`, `scheduled_tasks`, `autoruns`, `local_accounts`,
 `defender_status` and `iis_overview`; read the trade-off in
 [docs/windows.md](docs/windows.md). For a host you think is compromised,
-use [forensic mode](docs/forensics.md) on a snapshot instead.
+use [forensic mode](docs/forensics.md) on a snapshot instead (Windows or Linux disks).
 
 ## Admin console
 
