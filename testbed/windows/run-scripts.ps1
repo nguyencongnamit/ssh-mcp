@@ -6,7 +6,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File run-scripts.ps1 -Docs <dir from `ssh-mcp windows documents`>
 param([Parameter(Mandatory = $true)][string]$Docs)
 $ErrorActionPreference = 'Stop'
-$work = Join-Path $env:RUNNER_TEMP 'sshmcp-scripts'
+$tmp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+$work = Join-Path $tmp 'sshmcp-scripts'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $script:failures = 0
 
@@ -61,7 +62,7 @@ foreach ($t in @(
         @{ n = 'ssh-mcp-win-autoruns'; p = @{}; want = '"kind":' },
         @{ n = 'ssh-mcp-win-accounts'; p = @{}; want = '"kind":"group"' },
         @{ n = 'ssh-mcp-win-defender'; p = @{}; want = '' },
-        @{ n = 'ssh-mcp-win-iis'; p = @{}; want = '"kind":"site"' },
+        @{ n = 'ssh-mcp-win-iis'; p = @{}; want = $(if (Test-Path (Join-Path $env:windir 'System32\inetsrv\config\applicationHost.config')) { '"kind":"site"' } else { 'IIS is not installed' }) },
         @{ n = 'ssh-mcp-win-events'; p = @{ Channel = 'System'; MaxEvents = '5' }; want = '"provider":' },
         @{ n = 'ssh-mcp-win-events'; p = @{ Channel = 'Security'; Ids = '4624,4672'; MaxEvents = '3' }; want = '"id":' },
         @{ n = 'ssh-mcp-win-dir'; p = @{ Path = 'C:\inetpub'; Sort = 'modified' }; want = 'web.config' },
