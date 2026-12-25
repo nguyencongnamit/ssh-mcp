@@ -24,4 +24,7 @@ if [ -e /etc/systemd/system/ssh-mcp-root-report.socket ]; then
 fi
 rm -f /usr/local/libexec/ssh-mcp-avml /run/ssh-mcp/root.sock
 rm -f /usr/local/libexec/ssh-mcp-helper
+if [ -e /etc/ssh-mcp/.helper-policy-by-bootstrap ]; then
+  rm -f /etc/ssh-mcp/helper-policy.json /etc/ssh-mcp/.helper-policy-by-bootstrap
+fi
 echo "removed"

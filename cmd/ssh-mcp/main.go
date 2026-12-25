@@ -384,6 +384,8 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	evidencePrefixes, evidenceAllow := cfg.EvidencePaths()
+	pol.Paths.Allow = append(pol.Paths.Allow, evidenceAllow...)
 	authority, err := cfg.LoadCA(ctx)
 	if err != nil {
 		return err
@@ -441,7 +443,7 @@ func serve(args []string) error {
 	}
 
 	polRef := policy.NewHolder(pol)
-	reloader := &server.Reloader{Path: cfg.Policy, Holder: polRef, CA: authority, Store: st, Log: log}
+	reloader := &server.Reloader{Path: cfg.Policy, Holder: polRef, CA: authority, Store: st, Log: log, ExtraAllow: evidenceAllow}
 	srv := &server.Server{
 		Store:     st,
 		PolicyRef: polRef,
@@ -468,7 +470,7 @@ func serve(args []string) error {
 		}
 		m := &sandbox.Mirrors{
 			Root: cfg.DataDir + "/mirrors", StateDir: cfg.DataDir + "/mirror-keys",
-			Prefixes: cfg.Sandbox.Prefixes, TagPrefixes: cfg.Sandbox.TagPrefixes, KnownHosts: cfg.KnownHosts, CA: authority, Log: log,
+			Prefixes: append(append([]string(nil), cfg.Sandbox.Prefixes...), evidencePrefixes...), TagPrefixes: cfg.Sandbox.TagPrefixes, Optional: evidencePrefixes, KnownHosts: cfg.KnownHosts, CA: authority, Log: log,
 			DirectSource: cfg.SourceAddress, Jump: cfg.Transport.Jump, IdleTimeout: 10 * time.Minute,
 			Allowed: func(ctx context.Context) bool {
 				off, _, err := st.IsDisabled(ctx, store.GlobalKill)

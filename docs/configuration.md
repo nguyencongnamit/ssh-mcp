@@ -46,6 +46,38 @@ sandbox:
 `policy.yaml` takes `windows_paths` (lower-case `/c/dir/` form) next to
 `paths`; see [windows.md](windows.md#paths) and [forensics.md](forensics.md).
 
+### Evidence mirror paths
+
+```yaml
+sandbox:
+  evidence_paths: [opt, srv, var_www, var_spool_cron, home_ssh]   # each off unless listed
+```
+
+Extra directories for `sandbox_exec` during incident work (web shells
+under `/var/www`, dropped tools under `/opt`). Each one must be turned on
+twice: here, which adds it to the mirror and to the policy's
+`paths.allow` (kept across reloads), and on the host with
+`EVIDENCE_PATHS="..."` in `bootstrap-target.sh`, which widens the host's
+own floor. A host that has not opted in just leaves that directory out of
+its mirror.
+
+| name | mirrored | allowed |
+|---|---|---|
+| `opt` | `/opt/` | the tree |
+| `srv` | `/srv/` | the tree |
+| `var_www` | `/var/www/` | the tree |
+| `var_spool_cron` | `/var/spool/cron/` | the tree |
+| `home_ssh` | `/home/` | `/home/*/.ssh/authorized_keys` and `authorized_keys2` only; listings show the way there and nothing else |
+
+The built-in deny list still applies inside them (`.env`, `*.key`,
+`id_*`, `*secret*` and the rest), output is still redacted, and
+`/etc/shadow` and private keys stay out. agent-sftp reads with its own
+rights: it sees a `~/.ssh` only where the home and `.ssh` are
+world-readable, and on most distributions `/var/spool/cron/crontabs` is
+not, so cron and keys are better read with `persistence` (root helper,
+fingerprints only). A host helper older than this release treats a
+wildcard entry as a literal path, so `home_ssh` then shows nothing.
+
 ## `policy.yaml`
 
 Deny by default. A call is allowed when one rule matches caller, host and tool.
@@ -65,6 +97,13 @@ paths:
   allow: [/var/log/, /etc/]
   deny: [/etc/app/private/]   # added to the built-in deny list, never replacing it
 ```
+
+An `allow` entry without wildcards is a directory prefix. One with
+wildcards (`*`, `?`, `[`) is matched element by element, and `*` never
+crosses a `/`: ending in `/` it allows that tree (`/srv/*/htdocs/`),
+otherwise exactly the matching files (`/home/*/.ssh/authorized_keys`).
+The directories leading to a wildcard entry can be listed, and a
+listing shows only what is allowed.
 
 `who` takes exactly one of:
 

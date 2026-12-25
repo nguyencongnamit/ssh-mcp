@@ -22,7 +22,7 @@ COPY ssh-mcp-ca.pub ssh-mcp-helper bootstrap-target.sh ssh-mcp-root-report.socke
 RUN CA_PUBKEY="$(cat /tmp/bootstrap/ssh-mcp-ca.pub)" \
     HELPER_SRC=/tmp/bootstrap/ssh-mcp-helper \
     HELPER_SHA256="$(sha256sum /tmp/bootstrap/ssh-mcp-helper | cut -d' ' -f1)" \
-    ROOT_REPORT=1 MEMORY_CAPTURE=1 AVML_SRC=/tmp/bootstrap/fake-avml.sh \
+    EVIDENCE_PATHS="opt var_www home_ssh" ROOT_REPORT=1 MEMORY_CAPTURE=1 AVML_SRC=/tmp/bootstrap/fake-avml.sh \
     AVML_SHA256="$(sha256sum /tmp/bootstrap/fake-avml.sh | cut -d' ' -f1)" \
     SKIP_RELOAD=1 bash /tmp/bootstrap/bootstrap-target.sh && rm -rf /tmp/bootstrap
 COPY 10-testbed.conf /etc/ssh/sshd_config.d/10-testbed.conf
@@ -51,6 +51,19 @@ RUN useradd -m -s /usr/sbin/nologin svc-backup \
  && mkdir -p /usr/local/share/testbed \
  && ssh-keygen -q -t ed25519 -N '' -C implant@testbed -f /tmp/implant \
  && mv /tmp/implant.pub /usr/local/share/testbed/implant.pub && rm -f /tmp/implant
+# Evidence mirror fixtures (sandbox.evidence_paths): a web shell under
+# /var/www, an app under /opt with a secret file the deny list hides, and a
+# "deploy" account whose ~/.ssh is world-readable, as is common, so the
+# home_ssh mirror has an authorized_keys file agent-sftp may read.
+RUN mkdir -p /var/www/html/uploads /opt/app \
+ && printf '<?php echo shell_exec($_GET["c"]); ?>\n' > /var/www/html/uploads/thumb.php \
+ && printf '#!/bin/sh\nexec /opt/app/bin/server\n' > /opt/app/run.sh \
+ && printf 'DB_PASSWORD=fake-opt-secret-000\n' > /opt/app/.env && chmod 0644 /opt/app/.env \
+ && useradd -m -s /bin/sh deploy && chmod 0755 /home/deploy \
+ && install -d -o deploy -m 0755 /home/deploy/.ssh \
+ && install -o deploy -m 0644 /usr/local/share/testbed/implant.pub /home/deploy/.ssh/authorized_keys \
+ && printf 'fake-deploy-private-key\n' > /home/deploy/.ssh/id_ed25519 && chown deploy /home/deploy/.ssh/id_ed25519 && chmod 0644 /home/deploy/.ssh/id_ed25519 \
+ && printf 'echo deploy-history\n' > /home/deploy/.bash_history && chmod 0644 /home/deploy/.bash_history
 COPY implant.sh /usr/local/sbin/testbed-implant
 # No systemd in the container: the entrypoint starts the root helper the way
 # its unit would (as root, on /run/ssh-mcp/root.sock), then sshd.

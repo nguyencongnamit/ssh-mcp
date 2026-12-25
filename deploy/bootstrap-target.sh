@@ -15,6 +15,14 @@
 # MEMORY_CAPTURE=1 (with ROOT_REPORT=1) also installs AVML for
 # memory_capture: AVML_SRC or AVML_URL, and AVML_SHA256. Off by default.
 #
+# EVIDENCE_PATHS="opt srv var_www var_spool_cron home_ssh" (any subset)
+# widens this host's path floor (/etc/ssh-mcp/helper-policy.json) for the
+# sandbox mirror's evidence paths; the server must name them too
+# (sandbox.evidence_paths). home_ssh allows only ~/.ssh/authorized_keys.
+# The built-in deny list (private keys, .env, credentials) still applies,
+# and agent-sftp reads with its own rights only. EVIDENCE_PATHS= (empty)
+# removes a floor this script wrote. Off by default.
+#
 # Needs OpenSSH >= 8.2 (Include, ExposeAuthInfo). CI covers Amazon Linux 2023,
 # Ubuntu 22.04/24.04/26.04 and Debian 12. Amazon Linux 2 (OpenSSH 7.4, EOL) is refused.
 set -euo pipefail
@@ -122,6 +130,38 @@ if [ "${DOCKER_PROXY:-0}" = 1 ]; then
   if [ "${SKIP_RELOAD:-0}" != 1 ]; then
     systemctl daemon-reload
     systemctl enable --now ssh-mcp-docker-proxy.socket
+  fi
+fi
+
+if [ "${EVIDENCE_PATHS+set}" = set ]; then
+  echo "==> evidence paths: ${EVIDENCE_PATHS:-none}"
+  floor=/etc/ssh-mcp/helper-policy.json
+  marker=/etc/ssh-mcp/.helper-policy-by-bootstrap
+  if [ -e "$floor" ] && [ ! -e "$marker" ]; then
+    echo "$floor exists and was not written by this script; merge the evidence paths into it by hand" >&2
+    exit 1
+  fi
+  allow='"/var/log/", "/etc/"'
+  for p in $EVIDENCE_PATHS; do
+    case "$p" in
+      opt) allow="$allow, \"/opt/\"" ;;
+      srv) allow="$allow, \"/srv/\"" ;;
+      var_www) allow="$allow, \"/var/www/\"" ;;
+      var_spool_cron) allow="$allow, \"/var/spool/cron/\"" ;;
+      home_ssh) allow="$allow, \"/home/*/.ssh/authorized_keys\", \"/home/*/.ssh/authorized_keys2\"" ;;
+      *) echo "EVIDENCE_PATHS: unknown \"$p\" (opt srv var_www var_spool_cron home_ssh)" >&2; exit 1 ;;
+    esac
+  done
+  install -d -m 0755 /etc/ssh-mcp
+  if [ -n "$EVIDENCE_PATHS" ]; then
+    # Same deny list as the built-in floor; the helper adds it again anyway.
+    tmp=$(mktemp /etc/ssh-mcp/.helper-policy.XXXXXX)
+    printf '{"allow": [%s], "deny": []}\n' "$allow" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$floor"
+    : > "$marker"
+  else
+    rm -f "$floor" "$marker"
   fi
 fi
 

@@ -184,3 +184,66 @@ func TestCertPolicyParsing(t *testing.T) {
 		t.Fatal("empty auth info accepted")
 	}
 }
+
+// home_ssh: a mirror of /home that shows each .ssh directory with only
+// authorized_keys in it, and nothing else of the homes.
+func TestSFTPGlobAllowShowsOnlyAuthorizedKeys(t *testing.T) {
+	f := newFixture(t)
+	home := filepath.Join(f.root, "home")
+	for _, u := range []string{"alice", "svc"} {
+		must(t, os.MkdirAll(filepath.Join(home, u, ".ssh"), 0o755))
+		must(t, os.WriteFile(filepath.Join(home, u, ".ssh", "authorized_keys"), []byte("ssh-ed25519 AAAA "+u+"\n"), 0o644))
+		must(t, os.WriteFile(filepath.Join(home, u, ".ssh", "id_ed25519"), []byte("leak-private-key"), 0o644))
+		must(t, os.WriteFile(filepath.Join(home, u, ".ssh", "known_hosts"), []byte("leak-known"), 0o644))
+		must(t, os.WriteFile(filepath.Join(home, u, ".bash_history"), []byte("leak-history"), 0o644))
+		must(t, os.MkdirAll(filepath.Join(home, u, "docs"), 0o755))
+	}
+	// A link that would let authorized_keys stand for another file.
+	must(t, os.Remove(filepath.Join(home, "svc", ".ssh", "authorized_keys")))
+	must(t, os.Symlink(filepath.Join(home, "svc", ".bash_history"), filepath.Join(home, "svc", ".ssh", "authorized_keys")))
+	f.h.Policy.Allow = []string{home + "/*/.ssh/authorized_keys"}
+	c := sftpClient(t, f.h)
+
+	names := func(p string) string {
+		ents, err := c.ReadDir(p)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		var n []string
+		for _, e := range ents {
+			n = append(n, e.Name())
+		}
+		return strings.Join(n, ",")
+	}
+	if got := names(home); got != "alice,svc" {
+		t.Errorf("/home = %s", got)
+	}
+	if got := names(filepath.Join(home, "alice")); got != ".ssh" {
+		t.Errorf("/home/alice = %s", got)
+	}
+	if got := names(filepath.Join(home, "alice", ".ssh")); got != "authorized_keys" {
+		t.Errorf("/home/alice/.ssh = %s", got)
+	}
+	if got := names(filepath.Join(home, "svc", ".ssh")); got != "" {
+		t.Errorf("linked authorized_keys shown: %s", got)
+	}
+	fh, err := c.Open(filepath.Join(home, "alice", ".ssh", "authorized_keys"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(fh)
+	fh.Close()
+	if string(b) != "ssh-ed25519 AAAA alice\n" {
+		t.Fatalf("read %q", b)
+	}
+	for _, p := range []string{
+		filepath.Join(home, "alice", ".ssh", "id_ed25519"), filepath.Join(home, "alice", ".ssh", "known_hosts"),
+		filepath.Join(home, "alice", ".bash_history"), filepath.Join(home, "svc", ".ssh", "authorized_keys"),
+	} {
+		if fh, err := c.Open(p); err == nil {
+			b, _ := io.ReadAll(fh)
+			fh.Close()
+			t.Errorf("%s readable: %q", p, b)
+		}
+	}
+}

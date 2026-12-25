@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 )
 
 func TestCAKeyOrKMS(t *testing.T) {
@@ -30,5 +32,21 @@ func TestCAKeyOrKMS(t *testing.T) {
 		if err == nil && c.ok && strings.Contains(c.extra, "ca_kms") && cfg.CAKMS.KeyID != "alias/ssh-mcp-ca" {
 			t.Errorf("%s: key id %q", name, cfg.CAKMS.KeyID)
 		}
+	}
+}
+
+func TestEvidencePaths(t *testing.T) {
+	c := &Config{}
+	c.Sandbox.Prefixes = []string{"/var/log/"}
+	c.Sandbox.EvidencePaths = []string{"opt", "home_ssh", "opt"}
+	got := c.AllSandboxPrefixes()
+	if strings.Join(got, " ") != "/var/log/ /opt/ /home/" {
+		t.Fatalf("%v", got)
+	}
+	if _, allow := c.EvidencePaths(); len(allow) != 3 {
+		t.Fatalf("%v", allow)
+	}
+	if _, _, err := sandbox.ResolveEvidencePaths([]string{"etc_shadow"}); err == nil {
+		t.Fatal("unknown evidence path accepted")
 	}
 }

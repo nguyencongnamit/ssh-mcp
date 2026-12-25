@@ -20,3 +20,5 @@ evidence:
   dir: /var/lib/ssh-mcp/data/evidence
 sandbox:
   enabled: true
+  # Extra mirror paths for incident work (each off unless listed).
+  evidence_paths: [opt, var_www, home_ssh]

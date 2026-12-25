@@ -76,8 +76,13 @@ type Config struct {
 		Prefixes []string `yaml:"prefixes"`
 		// TagPrefixes mirrors extra directories only on hosts with a tag,
 		// e.g. {tag: role, value: forensics, prefixes: [/forensics/]}.
-		TagPrefixes   []sandbox.TagPrefix `yaml:"tag_prefixes"`
-		MaxConcurrent int                 `yaml:"max_concurrent"`
+		TagPrefixes []sandbox.TagPrefix `yaml:"tag_prefixes"`
+		// EvidencePaths turns on extra mirror paths for incident work, each
+		// off unless named: opt, srv, var_www, var_spool_cron, home_ssh
+		// (the .ssh listings and authorized_keys only). Naming one also
+		// adds it to the path policy's allow list.
+		EvidencePaths []string `yaml:"evidence_paths"`
+		MaxConcurrent int      `yaml:"max_concurrent"`
 		// Cgroups: "auto" (use if delegated, warn otherwise), "required", "off".
 		Cgroups string `yaml:"cgroups"`
 	} `yaml:"sandbox"`
@@ -127,6 +132,9 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	if _, _, err := sandbox.ResolveEvidencePaths(c.Sandbox.EvidencePaths); err != nil {
+		return nil, err
+	}
 	if !c.Transport.SSM && !c.Transport.Direct && c.Transport.Jump == nil {
 		c.Transport.SSM = true
 	}
@@ -157,9 +165,17 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
+// EvidencePaths returns the mirror prefixes and path policy allow entries of
+// sandbox.evidence_paths.
+func (c *Config) EvidencePaths() (prefixes, allow []string) {
+	prefixes, allow, _ = sandbox.ResolveEvidencePaths(c.Sandbox.EvidencePaths)
+	return prefixes, allow
+}
+
 // AllSandboxPrefixes is every directory the sandbox may mirror on any host.
 func (c *Config) AllSandboxPrefixes() []string {
-	out := append([]string(nil), c.Sandbox.Prefixes...)
+	ep, _ := c.EvidencePaths()
+	out := append(append([]string(nil), c.Sandbox.Prefixes...), ep...)
 	for _, tp := range c.Sandbox.TagPrefixes {
 		out = append(out, tp.Prefixes...)
 	}

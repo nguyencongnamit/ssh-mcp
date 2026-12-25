@@ -213,6 +213,24 @@ func TestMCPMemoryCapture(t *testing.T) {
 	}
 }
 
+// sandbox.evidence_paths: /opt and /var/www are mirrored (deny list still
+// applies); /home shows each readable .ssh with authorized_keys only.
+func TestMCPSandboxEvidencePaths(t *testing.T) {
+	cs := session(t, "ops-bot")
+	run := func(cmd string) (string, bool) {
+		return call(t, cs, "sandbox_exec", map[string]any{"host": "web-1", "command": cmd})
+	}
+	out, isErr := run(`grep -rlE 'shell_exec|system\(' /targets/web-1/var/www/ /targets/web-1/opt/`)
+	expect(t, "web shell hunt", out, false, isErr, []string{"/targets/web-1/var/www/html/uploads/thumb.php"}, nil)
+	out, isErr = run("ls -a /targets/web-1/opt/app; cat /targets/web-1/opt/app/.env 2>&1")
+	expect(t, "deny list in /opt", out, false, isErr, []string{"run.sh", "No such file"}, []string{"fake-opt-secret"})
+	out, isErr = run("ls -a /targets/web-1/home/deploy /targets/web-1/home/deploy/.ssh; cat /targets/web-1/home/deploy/.ssh/authorized_keys")
+	expect(t, "home_ssh", out, false, isErr, []string{".ssh", "authorized_keys", "ssh-ed25519", "implant@testbed"},
+		[]string{"bash_history", "id_ed25519", "fake-deploy-private-key"})
+	out, isErr = run("cat /targets/web-1/home/deploy/.bash_history /targets/web-1/home/deploy/.ssh/id_ed25519 2>&1; ls /targets/web-1/home/svc-backup/.ssh 2>&1")
+	expect(t, "rest of /home hidden", out, false, isErr, []string{"No such file"}, []string{"deploy-history", "fake-deploy-private-key", "authorized_keys"})
+}
+
 // Only agent-ro may open the root helper's socket.
 func TestRootSocketPermissions(t *testing.T) {
 	out, err := inTarget(t, "root", "stat", "-c", "%a %U %G", "/run/ssh-mcp/root.sock")

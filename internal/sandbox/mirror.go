@@ -20,6 +20,7 @@ import (
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
+	"github.com/nguyencongnamit/ssh-mcp/internal/pathpolicy"
 	"github.com/nguyencongnamit/ssh-mcp/internal/transport"
 )
 
@@ -47,7 +48,11 @@ type Mirrors struct {
 	Prefixes []string // remote directories to mirror, e.g. /var/log/
 	// TagPrefixes adds directories for hosts carrying a tag, e.g. /forensics/
 	// only on hosts tagged role=forensics. Other hosts never mount them.
-	TagPrefixes  []TagPrefix
+	TagPrefixes []TagPrefix
+	// Optional prefixes (sandbox.evidence_paths) are mounted where the
+	// host's own floor allows them and skipped, not fatal, where it does
+	// not. They must also be in Prefixes.
+	Optional     []string
 	KnownHosts   string // known_hosts file keyed by host ID
 	CA           *ca.CA
 	DirectSource string // certificate source-address for direct hosts
@@ -74,6 +79,9 @@ type mirrorState struct {
 	mounted  bool
 	lastUsed time.Time
 	certAt   time.Time
+	// skipped holds optional prefixes the host refused (its own floor
+	// does not allow them) until the next unmount.
+	skipped map[string]bool
 }
 
 func (m *Mirrors) state(h inventory.Host) *mirrorState {
@@ -100,12 +108,18 @@ func (m *Mirrors) Ensure(ctx context.Context, h inventory.Host) (string, error) 
 	if err := validateAWS(h); err != nil {
 		return "", err
 	}
-	m.once.Do(func() { m.stop = make(chan struct{}); go m.refreshLoop() })
+	m.once.Do(func() {
+		stop := make(chan struct{})
+		m.mu.Lock()
+		m.stop = stop
+		m.mu.Unlock()
+		go m.refreshLoop(stop)
+	})
 	st := m.state(h)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	root := filepath.Join(m.Root, h.ID)
-	if st.mounted && m.allMounted(h) {
+	if st.mounted && m.allMounted(h, st.skipped) {
 		st.lastUsed = time.Now()
 		return root, nil
 	}
@@ -115,7 +129,7 @@ func (m *Mirrors) Ensure(ctx context.Context, h inventory.Host) (string, error) 
 	st.certAt = time.Now()
 	for _, p := range m.PrefixesFor(h) {
 		mnt := m.mountpoint(h.ID, p)
-		if isMountpoint(mnt) {
+		if isMountpoint(mnt) || st.skipped[p] {
 			continue
 		}
 		if err := os.MkdirAll(mnt, 0o755); err != nil {
@@ -128,6 +142,16 @@ func (m *Mirrors) Ensure(ctx context.Context, h inventory.Host) (string, error) 
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		out, err := exec.CommandContext(cctx, argv[0], argv[1:]...).CombinedOutput()
 		cancel()
+		if err != nil && m.optional(p) && ctx.Err() == nil {
+			if st.skipped == nil {
+				st.skipped = map[string]bool{}
+			}
+			st.skipped[p] = true
+			if m.Log != nil {
+				m.Log.Info("optional mirror path not served by host", "host", h.ID, "prefix", p, "err", strings.TrimSpace(string(out)))
+			}
+			continue
+		}
 		if err != nil {
 			return "", fmt.Errorf("mount %s:%s: %v: %s", h.ID, p, err, strings.TrimSpace(string(out)))
 		}
@@ -150,9 +174,18 @@ func (m *Mirrors) mountpoint(id, prefix string) string {
 	return filepath.Join(m.Root, id, filepath.FromSlash(strings.Trim(prefix, "/")))
 }
 
-func (m *Mirrors) allMounted(h inventory.Host) bool {
+func (m *Mirrors) optional(p string) bool {
+	for _, o := range m.Optional {
+		if o == p {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Mirrors) allMounted(h inventory.Host, skipped map[string]bool) bool {
 	for _, p := range m.PrefixesFor(h) {
-		if !isMountpoint(m.mountpoint(h.ID, p)) {
+		if !skipped[p] && !isMountpoint(m.mountpoint(h.ID, p)) {
 			return false
 		}
 	}
@@ -209,12 +242,12 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 
 // refreshLoop ticks every minute so the kill switch and idle timeout act
 // quickly; certificates are only renewed once a third of their life is gone.
-func (m *Mirrors) refreshLoop() {
+func (m *Mirrors) refreshLoop(stop <-chan struct{}) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
 		select {
-		case <-m.stop:
+		case <-stop:
 			return
 		case <-t.C:
 			m.refresh(context.Background())
@@ -243,7 +276,7 @@ func (m *Mirrors) refresh(ctx context.Context) {
 		if st.mounted {
 			if !allowed || time.Since(st.lastUsed) > idle {
 				m.unmountHost(st.host.ID)
-				st.mounted = false
+				st.mounted, st.skipped = false, nil
 				m.removeKeys(st.host.ID)
 			} else if time.Since(st.certAt) > m.renewAfter() {
 				if err := m.writeCert(ctx, st.host); err != nil {
@@ -351,7 +384,7 @@ func (m *Mirrors) Reset() {
 		st.mu.Lock()
 		m.unmountHost(st.host.ID)
 		m.removeKeys(st.host.ID)
-		st.mounted = false
+		st.mounted, st.skipped = false, nil
 		st.mu.Unlock()
 	}
 }
@@ -453,19 +486,53 @@ var ErrPrefixOutsidePolicy = errors.New("sandbox prefix is not inside the policy
 // CheckPrefixes requires every mirrored prefix to sit inside an allowed path,
 // so the sandbox can never mirror more than the file tools may read.
 func CheckPrefixes(prefixes, allow []string) error {
+	pol := pathpolicy.Policy{Allow: allow}
 	for _, p := range prefixes {
-		pp := "/" + strings.Trim(p, "/") + "/"
-		ok := false
-		for _, a := range allow {
-			aa := "/" + strings.Trim(a, "/") + "/"
-			if aa == "//" || strings.HasPrefix(pp, aa) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
+		pp := "/" + strings.Trim(p, "/")
+		// Inside an allowed tree, or a directory leading to a wildcard
+		// entry (the helper's listing then shows only allowed files).
+		if !pol.Allowed(pp, true) {
 			return fmt.Errorf("%w: %s", ErrPrefixOutsidePolicy, p)
 		}
 	}
 	return nil
+}
+
+// EvidencePath is an extra mirror path for incident work, off unless named
+// in sandbox.evidence_paths.
+type EvidencePath struct {
+	Prefix string   // mounted directory
+	Allow  []string // added to the path policy's allow list
+}
+
+// EvidencePaths is the fixed list. The built-in deny list (private keys,
+// .env, credentials, shadow) still applies inside them, and output is
+// still redacted. agent-sftp reads them with its own rights only.
+var EvidencePaths = map[string]EvidencePath{
+	"opt":            {"/opt/", []string{"/opt/"}},
+	"srv":            {"/srv/", []string{"/srv/"}},
+	"var_www":        {"/var/www/", []string{"/var/www/"}},
+	"var_spool_cron": {"/var/spool/cron/", []string{"/var/spool/cron/"}},
+	// The .ssh directories' listings and authorized_keys, nothing else
+	// under /home.
+	"home_ssh": {"/home/", []string{"/home/*/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys2"}},
+}
+
+// ResolveEvidencePaths returns the mirror prefixes and allow entries for
+// the named evidence paths.
+func ResolveEvidencePaths(names []string) (prefixes, allow []string, err error) {
+	seen := map[string]bool{}
+	for _, n := range names {
+		e, ok := EvidencePaths[n]
+		if !ok {
+			return nil, nil, fmt.Errorf("sandbox.evidence_paths: unknown %q (known: home_ssh, opt, srv, var_spool_cron, var_www)", n)
+		}
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		prefixes = append(prefixes, e.Prefix)
+		allow = append(allow, e.Allow...)
+	}
+	return prefixes, allow, nil
 }
