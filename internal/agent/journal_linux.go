@@ -121,11 +121,8 @@ func netSource(proc string) func(func(Event)) {
 					continue
 				}
 				seen[key] = true
-				if first {
-					continue
-				}
 				uid, _ := strconv.Atoi(fl[7])
-				emit(Event{Kind: "net", Local: hexAddr(fl[1]), Remote: hexAddr(fl[2]), UID: uid})
+				emit(Event{Kind: "net", Local: hexAddr(fl[1]), Remote: hexAddr(fl[2]), UID: uid, AtStart: first})
 			}
 		}
 		for k := range seen {

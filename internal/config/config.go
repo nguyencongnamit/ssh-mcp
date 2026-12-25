@@ -103,7 +103,7 @@ type Agents struct {
 	// ServerNames go in the listener's certificate (DNS names or IPs the
 	// agents use in their server URL).
 	ServerNames []string `yaml:"server_names"`
-	// CAKey and CACert are the agent CA (ssh-mcp agent ca init).
+	// CAKey and CACert are the agent CA (ssh-mcp agent ca-init).
 	CAKey  string `yaml:"ca_key"`
 	CACert string `yaml:"ca_cert"`
 	// TaskKey signs tasks (PKCS#8 PEM, Ed25519 or P-256), or TaskKMS: a
@@ -122,8 +122,8 @@ type Agents struct {
 	// parts), default evidence.s3. Use the same bucket in production; the
 	// test bed keeps a directory sink for the SSH route.
 	EvidenceS3 *evidence.S3 `yaml:"evidence_s3"`
-	// Updates are signed agent releases to offer (ssh-mcp agent
-	// release-sign prints one entry). Agents install only releases signed
+	// Updates are signed agent releases to offer (ssh-mcp agent-release
+	// sign prints one entry). Agents install only releases signed
 	// by the release key pinned on the host, and never older ones.
 	Updates []AgentUpdate `yaml:"updates"`
 	// SilentAfterMinutes raises an alert when an enrolled agent has not
@@ -230,7 +230,7 @@ func Load(path string) (*Config, error) {
 		case len(a.ServerNames) == 0:
 			return nil, errors.New("agents.server_names is required (the names agents use to reach the listener)")
 		case a.CAKey == "" || a.CACert == "":
-			return nil, errors.New("agents needs ca_key and ca_cert (ssh-mcp agent ca init)")
+			return nil, errors.New("agents needs ca_key and ca_cert (ssh-mcp agent ca-init)")
 		case (a.TaskKey == "") == (a.TaskKMS == nil):
 			return nil, errors.New("agents: set exactly one of task_key and task_kms")
 		case a.RequireIdentity && a.EC2IdentityCerts == "":

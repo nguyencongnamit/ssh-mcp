@@ -44,6 +44,9 @@ type Event struct {
 	User    string `json:"user,omitempty"`
 	TTY     string `json:"tty,omitempty"`
 	From    string `json:"from,omitempty"`
+	// AtStart marks a connection already open when the journal started:
+	// a beacon set up before the agent must still be on the record.
+	AtStart bool `json:"at_start,omitempty"`
 }
 
 func (j *Journal) now() time.Time {
