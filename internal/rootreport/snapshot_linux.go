@@ -167,7 +167,8 @@ func (r *Reporter) collectSnapshot(ctx context.Context, a *protocol.SnapshotArgs
 
 	changed, n := r.changedFiles(now.Add(-time.Duration(a.Hours) * time.Hour))
 	if n > 0 {
-		flags = append(flags, fmt.Sprintf("%d files changed in the last %d hours under the watched trees (changed_files.txt)", n, a.Hours))
+		// First: a long list of other findings must not cut it off.
+		flags = append([]string{fmt.Sprintf("%d files changed in the last %d hours under the watched trees (changed_files.txt)", n, a.Hours)}, flags...)
 	}
 
 	members := []member{
