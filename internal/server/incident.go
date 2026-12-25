@@ -25,6 +25,13 @@ type StreamExecer interface {
 	ExecStream(ctx context.Context, host inventory.Host, keyID string, req protocol.Request, ext map[string]string, timeout time.Duration, w io.Writer) error
 }
 
+// AgentEvidencer runs evidence tools over the check-in agent route, where
+// the host uploads to the bucket itself (route.Router implements it).
+type AgentEvidencer interface {
+	UsesAgent(ctx context.Context, h inventory.Host) bool
+	Evidence(ctx context.Context, h inventory.Host, keyID string, req protocol.Request, ext map[string]string, timeout time.Duration, name string, max int64) (*evidence.Result, error)
+}
+
 // SnapshotArgs for incident_snapshot.
 type SnapshotArgs struct {
 	Host   string `json:"host" jsonschema:"host ID or Name tag"`
@@ -72,8 +79,8 @@ func (s *Server) incidentSnapshot(ctx context.Context, req *mcp.CallToolRequest,
 	if cc.host.IsWindows() {
 		return s.windowsSnapshot(ctx, cc, a, inc.Ticket), nil, nil
 	}
-	se, ok := s.Live.(StreamExecer)
-	if !ok {
+	se, _ := s.Live.(StreamExecer)
+	if _, agent := s.Live.(AgentEvidencer); se == nil && !agent {
 		return s.refuse(ctx, cc, "this server cannot receive evidence streams"), nil, nil
 	}
 	g, _ := json.Marshal(protocol.Grant{Tool: tool, Reason: a.Reason, Until: inc.Until.Unix(), Call: cc.callID})
@@ -128,8 +135,8 @@ func (s *Server) memoryCapture(ctx context.Context, req *mcp.CallToolRequest, in
 	if s.Evidence == nil {
 		return s.refuse(ctx, cc, "no evidence sink is configured on this server (evidence: in the config)"), nil, nil
 	}
-	se, ok := s.Live.(StreamExecer)
-	if !ok {
+	se, _ := s.Live.(StreamExecer)
+	if _, agent := s.Live.(AgentEvidencer); se == nil && !agent {
 		return s.refuse(ctx, cc, "this server cannot receive evidence streams"), nil, nil
 	}
 	ap, _, err := s.Store.RequestApproval(ctx, tool, cc.host.ID, cc.id.Key(), a.Reason)
@@ -169,6 +176,17 @@ func (s *Server) receive(ctx context.Context, cc *callCtx, se StreamExecer, req 
 	name, err := evidence.Name(cc.host.ID, s.now(), cc.callID, req.Tool, ext2)
 	if err != nil {
 		return nil, err
+	}
+	if ae, ok := s.Live.(AgentEvidencer); ok && ae.UsesAgent(ctx, cc.host) {
+		res, err := ae.Evidence(ctx, cc.host, keyID(cc), req, ext, timeout, name, max)
+		if err != nil {
+			return nil, err
+		}
+		s.auditEvidence(ctx, cc, res)
+		return res, nil
+	}
+	if se == nil {
+		return nil, errors.New("this server cannot receive evidence streams")
 	}
 	pr, pw := io.Pipe()
 	execErr := make(chan error, 1)

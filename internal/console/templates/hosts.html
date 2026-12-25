@@ -16,6 +16,10 @@
     <div><span class="label">Last activity</span><b>{{if .Activity.LastSeen}}{{since .Activity.LastSeen}}{{else}}never{{end}}</b></div>
     <div><span class="label">Calls</span><b>{{.Activity.Calls}}</b></div>
   </div>
+  {{with .Route}}<div class="hostfoot">
+    <div><span class="label">Route</span><b>{{.Route}}</b><small class="muted block">{{.Trust}}</small></div>
+    <div><span class="label">Agent check-in</span><b>{{if .Agent.Enrolled}}{{if .Agent.LastSeen.IsZero}}never{{else}}{{.Agent.LastSeen.UTC.Format "2006-01-02 15:04Z"}}{{end}}{{else}}no agent{{end}}</b></div>
+  </div>{{if .Reason}}<div class="muted small">{{.Reason}}</div>{{end}}{{end}}
   <div class="reach"><span class="label">Reachable by</span>{{range .Rules}}<div class="rule">{{.}}</div>{{else}}<div class="muted">No rule grants access</div>{{end}}</div>
 </a>
 {{end}}

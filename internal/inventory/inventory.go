@@ -29,7 +29,8 @@ type Host struct {
 	ID   string            `yaml:"id" json:"id"`
 	Name string            `yaml:"name" json:"name"`
 	Tags map[string]string `yaml:"tags" json:"tags"`
-	// Transport is "ssm" (default for EC2), "direct" or "jump".
+	// Transport is "ssm" (default for EC2), "direct", "jump" or "agent"
+	// (reached only through the host's check-in agent).
 	Transport string `yaml:"transport" json:"transport"`
 	// Address is host:port for the direct and jump transports.
 	Address string `yaml:"address,omitempty" json:"-"`
@@ -96,8 +97,13 @@ func LoadStatic(path string) (*Static, error) {
 				return nil, fmt.Errorf("%s: host %q uses %s transport but has no address", path, h.ID, h.Transport)
 			}
 		case "ssm":
+		case "agent":
+			// Reached only through its check-in agent: no SSH, no address.
+			if h.Address != "" {
+				return nil, fmt.Errorf("%s: host %q uses the agent transport and must not have an address", path, h.ID)
+			}
 		default:
-			return nil, fmt.Errorf("%s: host %q: unknown transport %q", path, h.ID, h.Transport)
+			return nil, fmt.Errorf("%s: host %q: unknown transport %q (ssm, direct, jump, agent)", path, h.ID, h.Transport)
 		}
 		if doc.Hosts[i].Name == "" {
 			doc.Hosts[i].Name = h.ID

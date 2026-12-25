@@ -15,6 +15,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
+	"github.com/nguyencongnamit/ssh-mcp/internal/route"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/transport"
 )
@@ -71,7 +72,13 @@ type Config struct {
 	// Evidence is where incident_snapshot and memory_capture store what
 	// they collect (dir or s3). Without it both tools are refused.
 	Evidence evidence.Config `yaml:"evidence"`
-	Sandbox  struct {
+	// Agents turns on the check-in agent route: hosts that run
+	// ssh-mcp-agent connect out to this listener. See docs/agent.md.
+	Agents *Agents `yaml:"agents"`
+	// Routing orders the routes per host, tag or group (default: agent
+	// when it is checking in, then SSH, then SSM documents).
+	Routing route.Config `yaml:"routing"`
+	Sandbox struct {
 		Enabled  bool     `yaml:"enabled"`
 		Prefixes []string `yaml:"prefixes"`
 		// TagPrefixes mirrors extra directories only on hosts with a tag,
@@ -86,6 +93,34 @@ type Config struct {
 		// Cgroups: "auto" (use if delegated, warn otherwise), "required", "off".
 		Cgroups string `yaml:"cgroups"`
 	} `yaml:"sandbox"`
+}
+
+// Agents is the check-in agent listener.
+type Agents struct {
+	// Listen is the agents' HTTPS listener (mutual TLS), e.g. 0.0.0.0:8445.
+	// It is separate from the MCP listener and the console.
+	Listen string `yaml:"listen"`
+	// ServerNames go in the listener's certificate (DNS names or IPs the
+	// agents use in their server URL).
+	ServerNames []string `yaml:"server_names"`
+	// CAKey and CACert are the agent CA (ssh-mcp agent ca init).
+	CAKey  string `yaml:"ca_key"`
+	CACert string `yaml:"ca_cert"`
+	// TaskKey signs tasks (PKCS#8 PEM, Ed25519 or P-256), or TaskKMS: a
+	// KMS ECC_NIST_P256 SIGN_VERIFY key. Separate from the TLS keys.
+	TaskKey string        `yaml:"task_key"`
+	TaskKMS *ca.KMSConfig `yaml:"task_kms"`
+	// RequireIdentity refuses enrolment without a verified cloud identity.
+	RequireIdentity bool `yaml:"require_identity"`
+	// EC2IdentityCerts is a PEM file of AWS's instance identity signing
+	// certificates for the regions in use; EC2Accounts limits accounts.
+	EC2IdentityCerts string   `yaml:"ec2_identity_certs"`
+	EC2Accounts      []string `yaml:"ec2_accounts"`
+	// HeartbeatMinutes asks agents to check in this often (default 5).
+	HeartbeatMinutes int `yaml:"heartbeat_minutes"`
+	// SilentAfterMinutes raises an alert when an enrolled agent has not
+	// been seen for this long (default 15; 0 keeps the default, -1 off).
+	SilentAfterMinutes int `yaml:"silent_after_minutes"`
 }
 
 // Load reads and validates a config file. Relative paths are resolved
@@ -153,6 +188,39 @@ func Load(path string) (*Config, error) {
 	}
 	if len(c.Sandbox.Prefixes) == 0 {
 		c.Sandbox.Prefixes = []string{"/var/log/", "/etc/"}
+	}
+	if err := c.Routing.Validate(); err != nil {
+		return nil, err
+	}
+	if a := c.Agents; a != nil {
+		for _, p := range []*string{&a.CAKey, &a.CACert, &a.TaskKey, &a.EC2IdentityCerts} {
+			abs(p)
+		}
+		switch {
+		case a.Listen == "":
+			return nil, errors.New("agents.listen is required")
+		case len(a.ServerNames) == 0:
+			return nil, errors.New("agents.server_names is required (the names agents use to reach the listener)")
+		case a.CAKey == "" || a.CACert == "":
+			return nil, errors.New("agents needs ca_key and ca_cert (ssh-mcp agent ca init)")
+		case (a.TaskKey == "") == (a.TaskKMS == nil):
+			return nil, errors.New("agents: set exactly one of task_key and task_kms")
+		case a.RequireIdentity && a.EC2IdentityCerts == "":
+			return nil, errors.New("agents.require_identity needs ec2_identity_certs")
+		case a.HeartbeatMinutes < 0 || a.HeartbeatMinutes > 60:
+			return nil, errors.New("agents.heartbeat_minutes must be 1-60")
+		case a.SilentAfterMinutes < -1:
+			return nil, errors.New("agents.silent_after_minutes must be -1 (off) or more")
+		}
+		if a.HeartbeatMinutes == 0 {
+			a.HeartbeatMinutes = 5
+		}
+		if a.SilentAfterMinutes == 0 {
+			a.SilentAfterMinutes = 15
+		}
+		if a.SilentAfterMinutes > 0 && a.SilentAfterMinutes < 2*a.HeartbeatMinutes {
+			return nil, errors.New("agents.silent_after_minutes must be at least twice heartbeat_minutes")
+		}
 	}
 	if c.Windows.WaitSeconds < 0 || c.Windows.WaitSeconds > 900 {
 		return nil, errors.New("windows.wait_seconds must be 0-900")

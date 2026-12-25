@@ -291,13 +291,15 @@ type Poll struct {
 
 // Heartbeat is the agent's periodic check-in.
 type Heartbeat struct {
-	Version     string `json:"version"`
-	PolicyHash  string `json:"policy_hash"`
-	Overview    string `json:"overview"`
-	Ports       string `json:"ports"`
-	Journal     bool   `json:"journal"`
-	Incident    bool   `json:"incident"`
-	Memory      bool   `json:"memory"`
+	Version    string `json:"version"`
+	PolicyHash string `json:"policy_hash"`
+	Overview   string `json:"overview"`
+	Ports      string `json:"ports"`
+	Journal    bool   `json:"journal"`
+	Incident   bool   `json:"incident"`
+	Memory     bool   `json:"memory"`
+	// RootHelper reports that the root-report helper's socket exists.
+	RootHelper  bool   `json:"root_helper"`
 	ConfigError string `json:"config_error,omitempty"`
 }
 

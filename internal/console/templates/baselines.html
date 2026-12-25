@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+<div class="pagehead"><div><div class="kicker">// check-in agents</div><h1>Baselines · {{.Host}}</h1></div>
+<p class="sub right">Host overview and listening ports, recorded each time a heartbeat differs from the last</p></div>
+{{range .List}}
+<section class="card pad">
+  <h2>{{.At}} <small class="muted">{{.Hash}}</small></h2>
+  {{if .Changed}}<pre class="diff">{{range .Changed}}{{.}}
+{{end}}</pre>{{else}}<p class="sub">First baseline.</p>{{end}}
+  <details><summary>Full inventory</summary><pre>{{.Content}}</pre></details>
+</section>
+{{else}}<div class="card"><div class="emptystate"><b>No baselines</b><span>The agent records one with its first heartbeat.</span></div></div>{{end}}
+{{end}}{{end}}

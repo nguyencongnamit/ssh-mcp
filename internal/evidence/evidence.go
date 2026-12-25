@@ -14,10 +14,14 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +53,39 @@ type S3 struct {
 	// KMSKeyID, if set, encrypts objects with this key (SSE-KMS); the
 	// role then also needs kms:GenerateDataKey on it.
 	KMSKeyID string `yaml:"kms_key_id"`
+	// Endpoint is an S3-compatible endpoint (https://host:port, path-style
+	// addressing), for stores other than AWS S3 and the test bed. Empty
+	// means AWS S3.
+	Endpoint string `yaml:"endpoint"`
+	// CAFile adds a CA (PEM) for the endpoint's certificate.
+	CAFile string `yaml:"ca_file"`
+}
+
+// Native returns the SigV4 client for this bucket: the check-in agent
+// route uses it to create multipart uploads and presign their parts, so
+// evidence goes from the host to the bucket without passing through the
+// server.
+func (c S3) Native() (*S3Client, error) {
+	cl := &S3Client{Bucket: c.Bucket, Region: c.Region, Endpoint: c.Endpoint, KMSKeyID: c.KMSKeyID, Creds: DefaultCredentials(c.Profile)}
+	if c.Region == "" {
+		cl.Region = "us-east-1"
+	}
+	if c.CAFile != "" {
+		b, err := os.ReadFile(c.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("evidence.s3.ca_file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(b) {
+			return nil, fmt.Errorf("evidence.s3.ca_file: no certificate in %s", c.CAFile)
+		}
+		cl.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}}}
+	}
+	return cl, nil
 }
 
 // Sink stores evidence objects.
@@ -92,6 +129,8 @@ func New(c Config) (Sink, error) {
 			return nil, fmt.Errorf("evidence.s3.region %q is invalid", s.Region)
 		case s.Profile != "" && !profileRe.MatchString(s.Profile):
 			return nil, fmt.Errorf("evidence.s3.profile %q is invalid", s.Profile)
+		case s.Endpoint != "" && !validEndpoint(s.Endpoint):
+			return nil, fmt.Errorf("evidence.s3.endpoint %q must be an https:// URL with no path", s.Endpoint)
 		case s.KMSKeyID != "" && (!kmsRe.MatchString(s.KMSKeyID) || strings.HasPrefix(s.KMSKeyID, "-")):
 			return nil, fmt.Errorf("evidence.s3.kms_key_id %q is invalid", s.KMSKeyID)
 		}
@@ -193,6 +232,12 @@ func (s *S3Sink) Put(ctx context.Context, name string, r io.Reader, size int64) 
 	}
 	if s.Cfg.Profile != "" {
 		args = append(args, "--profile", s.Cfg.Profile)
+	}
+	if s.Cfg.Endpoint != "" {
+		args = append(args, "--endpoint-url", s.Cfg.Endpoint)
+	}
+	if s.Cfg.CAFile != "" {
+		args = append(args, "--ca-bundle", s.Cfg.CAFile)
 	}
 	if err := s.Run(ctx, r, args...); err != nil {
 		return "", err
@@ -343,4 +388,9 @@ type counter struct{ n int64 }
 func (c *counter) Write(p []byte) (int, error) {
 	c.n += int64(len(p))
 	return len(p), nil
+}
+
+func validEndpoint(e string) bool {
+	u, err := url.Parse(e)
+	return err == nil && u.Scheme == "https" && u.Host != "" && (u.Path == "" || u.Path == "/") && u.User == nil && u.RawQuery == ""
 }

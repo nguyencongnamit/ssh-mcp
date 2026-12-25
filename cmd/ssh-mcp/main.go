@@ -37,6 +37,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	"github.com/nguyencongnamit/ssh-mcp/internal/agenthub"
 	"github.com/nguyencongnamit/ssh-mcp/internal/alerts"
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
@@ -48,6 +49,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/live"
 	"github.com/nguyencongnamit/ssh-mcp/internal/policy"
 	"github.com/nguyencongnamit/ssh-mcp/internal/redact"
+	"github.com/nguyencongnamit/ssh-mcp/internal/route"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/server"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
@@ -65,7 +67,7 @@ func main() {
 }
 
 func usage() error {
-	return errors.New("usage: ssh-mcp serve|ca init|ca pubkey|token create|token list|token revoke|kill|unkill|audit keygen|audit verify|audit tail|policy check|console passwd|windows documents|windows verify|version")
+	return errors.New("usage: ssh-mcp serve|ca init|ca pubkey|token create|token list|token revoke|kill|unkill|audit keygen|audit verify|audit tail|policy check|console passwd|agent ca-init|agent token|agent list|agent revoke|agent stop|agent start|agent baseline|windows documents|windows verify|version")
 }
 
 func run(args []string) error {
@@ -74,12 +76,14 @@ func run(args []string) error {
 	}
 	cmd, rest := args[0], args[1:]
 	sub := ""
-	if len(rest) > 0 && (cmd == "ca" || cmd == "token" || cmd == "audit" || cmd == "policy" || cmd == "console" || cmd == "windows") {
+	if len(rest) > 0 && (cmd == "ca" || cmd == "token" || cmd == "audit" || cmd == "policy" || cmd == "console" || cmd == "windows" || cmd == "agent") {
 		sub, rest = rest[0], rest[1:]
 	}
 	switch cmd + " " + sub {
 	case "serve ":
 		return serve(rest)
+	case "agent ca-init", "agent token", "agent list", "agent revoke", "agent stop", "agent start", "agent baseline":
+		return agentCommand(sub, rest)
 	case "windows documents":
 		return windowsDocuments(rest)
 	case "windows verify":
@@ -442,13 +446,32 @@ func serve(args []string) error {
 		jumpSource = cfg.Transport.Jump.SourceAddress
 	}
 
+	router := &route.Router{
+		Config:  cfg.Routing,
+		SSH:     &live.Client{CA: authority, Dialer: dialer, HostKey: hostKeys, DirectSource: cfg.SourceAddress, JumpSource: jumpSource},
+		Windows: winRunner != nil,
+	}
+	var hub *agenthub.Hub
+	if cfg.Agents != nil {
+		hub = &agenthub.Hub{SSHCA: authority, Store: st, Log: log,
+			Audit: func(ctx context.Context, host, tool, decision, reason string) {
+				if _, err := st.Append(ctx, store.Record{Identity: "system:agent", Host: host, Tool: tool, Decision: decision, Reason: reason}); err != nil {
+					log.Error("audit agent event", "err", err)
+				}
+			}}
+		if _, err := startAgents(ctx, cfg, hub, log); err != nil {
+			return err
+		}
+		router.Hub = hub
+	}
+
 	polRef := policy.NewHolder(pol)
 	reloader := &server.Reloader{Path: cfg.Policy, Holder: polRef, CA: authority, Store: st, Log: log, ExtraAllow: evidenceAllow}
 	srv := &server.Server{
 		Store:     st,
 		PolicyRef: polRef,
 		Inventory: inv,
-		Live:      &live.Client{CA: authority, Dialer: dialer, HostKey: hostKeys, DirectSource: cfg.SourceAddress, JumpSource: jumpSource},
+		Live:      router,
 		Redactor:  redact.Default(),
 		Log:       log,
 		Version:   version,
@@ -573,6 +596,10 @@ func serve(args []string) error {
 		con := &console.Console{
 			Store: st, PolicyRef: polRef, Inventory: inv, Version: version, Log: log,
 			User: cfg.Console.User, PasswordHash: cfg.Console.PasswordHash, Tools: server.KnownTools,
+		}
+		con.Routes = router
+		if hub != nil {
+			con.AgentAdmin = hub
 		}
 		if cfg.Console.Timezone != "" {
 			loc, err := time.LoadLocation(cfg.Console.Timezone)

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,5 +272,38 @@ func TestForgedTaskNeverRuns(t *testing.T) {
 	defer b.exec.mu.Unlock()
 	if len(b.exec.tasks) != 0 {
 		t.Fatalf("forged task ran: %v", b.exec.tasks)
+	}
+}
+
+func TestSilenceIsAudited(t *testing.T) {
+	b := newBed(t)
+	var mu sync.Mutex
+	var events []string
+	b.hub.Audit = func(_ context.Context, host, tool, decision, reason string) {
+		mu.Lock()
+		events = append(events, tool+" "+host)
+		mu.Unlock()
+	}
+	var skew atomic.Int64
+	b.hub.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	b.start()
+	skew.Store(int64(time.Hour))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go b.hub.WatchSilence(ctx, 15*time.Minute, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	skew.Store(0) // the agent's polls are recent again
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	mu.Lock()
+	defer mu.Unlock()
+	var got []string
+	for _, e := range events {
+		if strings.HasPrefix(e, "agent_silent") || strings.HasPrefix(e, "agent_back") {
+			got = append(got, e)
+		}
+	}
+	if len(got) != 2 || got[0] != "agent_silent web-1" || got[1] != "agent_back web-1" {
+		t.Fatalf("events %v", events)
 	}
 }

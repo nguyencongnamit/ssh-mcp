@@ -127,6 +127,10 @@ type Status struct {
 	Version  string
 	Revoked  bool
 	Stopped  bool
+	Identity string
+	// From the last heartbeat: what the host's local policy allows.
+	RootHelper, Incident, Memory, Journal bool
+	PolicyHash                            string
 }
 
 // Status returns the agent status of host.
@@ -135,7 +139,11 @@ func (h *Hub) Status(ctx context.Context, host string) Status {
 	if err != nil {
 		return Status{}
 	}
-	st := Status{Enrolled: true, LastSeen: a.LastSeen, Version: a.Version, Revoked: !a.Revoked.IsZero(), Stopped: a.Stopped}
+	st := Status{Enrolled: true, LastSeen: a.LastSeen, Version: a.Version, Revoked: !a.Revoked.IsZero(), Stopped: a.Stopped, Identity: a.Identity, PolicyHash: a.PolicyHash}
+	var hb agentproto.Heartbeat
+	if json.Unmarshal([]byte(a.Heartbeat), &hb) == nil {
+		st.RootHelper, st.Incident, st.Memory, st.Journal = hb.RootHelper, hb.Incident, hb.Memory, hb.Journal
+	}
 	st.Online = !st.Revoked && !st.Stopped && !a.LastSeen.IsZero() && h.now().Sub(a.LastSeen) < OfflineAfter
 	return st
 }
@@ -486,6 +494,51 @@ func (h *Hub) renew(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, agentproto.Enrolled{AgentID: c.agent.ID, Cert: string(certPEM), CA: string(h.CA.PEM)})
 }
 
+// WatchSilence records "agent_silent" in the audit log when an enrolled
+// agent has not been seen for after, and "agent_back" when it returns;
+// the alerts watcher turns both into notifications.
+func (h *Hub) WatchSilence(ctx context.Context, after, every time.Duration) {
+	silent := map[string]bool{}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		h.checkSilence(ctx, after, silent)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (h *Hub) checkSilence(ctx context.Context, after time.Duration, silent map[string]bool) {
+	as, err := h.Store.ListAgents(ctx)
+	if err != nil {
+		h.Log.Error("agent silence check", "err", err)
+		return
+	}
+	now := h.now()
+	for _, a := range as {
+		if !a.Revoked.IsZero() || a.Stopped {
+			delete(silent, a.Host)
+			continue
+		}
+		last := a.LastSeen
+		if last.IsZero() {
+			last = a.Enrolled
+		}
+		quiet := now.Sub(last) > after
+		switch {
+		case quiet && !silent[a.Host]:
+			silent[a.Host] = true
+			h.audit(ctx, a.Host, "agent_silent", "alert", "no check-in since "+last.UTC().Format(time.RFC3339))
+		case !quiet && silent[a.Host]:
+			delete(silent, a.Host)
+			h.audit(ctx, a.Host, "agent_back", "info", "checking in again")
+		}
+	}
+}
+
 // kickLocked wakes the host's open long-poll. h.mu must be held.
 func (h *Hub) kickLocked(host string) {
 	if w, ok := h.wake[host]; ok {
@@ -500,7 +553,7 @@ func (h *Hub) Revoke(ctx context.Context, host, by string) error {
 	if err := h.Store.RevokeAgent(ctx, host, by); err != nil {
 		return err
 	}
-	h.audit(ctx, host, "agent_revoke", "allowed", "revoked by "+by)
+	h.audit(ctx, host, "agent_revoke", "admin", "revoked by "+by)
 	h.mu.Lock()
 	h.init()
 	h.kickLocked(host)
@@ -518,7 +571,7 @@ func (h *Hub) Stop(ctx context.Context, host, by string, stop bool) error {
 	if stop {
 		what = "agent_stop"
 	}
-	h.audit(ctx, host, what, "allowed", "by "+by)
+	h.audit(ctx, host, what, "admin", "by "+by)
 	h.mu.Lock()
 	h.init()
 	h.kickLocked(host)
@@ -562,18 +615,20 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, c caller) {
 			writeJSON(w, agentproto.Poll{Tasks: out})
 			return
 		}
+		// Revoke and Stop write the store, then kick. Reading the store
+		// after the wake channel is registered closes the gap where a kick
+		// lands before this poll is waiting.
+		a, err := h.Store.GetAgent(r.Context(), c.agent.ID)
+		switch {
+		case err != nil || !a.Revoked.IsZero():
+			http.Error(w, "agent revoked", http.StatusForbidden)
+			return
+		case a.Stopped:
+			writeJSON(w, agentproto.Poll{Stop: true})
+			return
+		}
 		select {
 		case <-wake:
-			// Revocation and the kill switch kick the poll: look again.
-			a, err := h.Store.GetAgent(r.Context(), c.agent.ID)
-			switch {
-			case err != nil || !a.Revoked.IsZero():
-				http.Error(w, "agent revoked", http.StatusForbidden)
-				return
-			case a.Stopped:
-				writeJSON(w, agentproto.Poll{Stop: true})
-				return
-			}
 		case <-timer.C:
 			_ = h.Store.Seen(r.Context(), c.agent.ID)
 			writeJSON(w, agentproto.Poll{})
@@ -589,6 +644,10 @@ func (h *Hub) heartbeat(w http.ResponseWriter, r *http.Request, c caller) {
 	if err := readJSON(r, 1<<20, &hb); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if c.agent.PolicyHash != "" && hb.PolicyHash != c.agent.PolicyHash {
+		h.audit(r.Context(), c.agent.Host, "agent_policy_changed", "info",
+			fmt.Sprintf("local policy hash %s -> %s (incident=%v memory=%v journal=%v)", c.agent.PolicyHash, hb.PolicyHash, hb.Incident, hb.Memory, hb.Journal))
 	}
 	raw, _ := json.Marshal(hb)
 	inventory := hb.Overview + "\n--- listening ports\n" + hb.Ports

@@ -34,6 +34,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/identity"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/policy"
+	"github.com/nguyencongnamit/ssh-mcp/internal/route"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
 )
 
@@ -54,6 +55,9 @@ type Console struct {
 	Loc *time.Location
 	// Tools lists every tool name, for the command palette.
 	Tools []string
+	// Routes and AgentAdmin are set when check-in agents are on.
+	Routes     Routes
+	AgentAdmin AgentAdmin
 
 	csrfKey []byte
 	tmpl    map[string]*template.Template
@@ -253,7 +257,7 @@ func (c *Console) Handler() (http.Handler, error) {
 		c.Loc = time.Local
 	}
 	c.tmpl = map[string]*template.Template{}
-	for _, page := range []string{"overview", "activity", "record", "hosts", "identities", "policy", "integrity", "approvals"} {
+	for _, page := range []string{"overview", "activity", "record", "hosts", "identities", "policy", "integrity", "approvals", "agents", "baselines"} {
 		t, err := template.New("layout.html").Funcs(c.funcs()).ParseFS(assets, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -274,6 +278,12 @@ func (c *Console) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /unkill", c.post(c.unkill))
 	mux.HandleFunc("POST /token/revoke", c.post(c.revoke))
 	mux.HandleFunc("GET /approvals", c.approvals)
+	mux.HandleFunc("GET /agents", c.agents)
+	mux.HandleFunc("GET /agents/{host}/baselines", c.agentBaselines)
+	mux.HandleFunc("POST /agents/token", c.agentToken)
+	mux.HandleFunc("POST /agents/revoke", c.post(c.agentRevoke))
+	mux.HandleFunc("POST /agents/stop", c.post(c.agentStop(true)))
+	mux.HandleFunc("POST /agents/start", c.post(c.agentStop(false)))
 	mux.HandleFunc("POST /approvals/{id}/approve", c.post(c.decide(true)))
 	mux.HandleFunc("POST /approvals/{id}/reject", c.post(c.decide(false)))
 	return c.secure(c.auth(mux)), nil
@@ -342,23 +352,8 @@ func (c *Console) csrfToken() string {
 // post wraps a state-changing handler: CSRF token, same-origin, audit.
 func (c *Console) post(fn func(r *http.Request) (string, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "bad form", http.StatusBadRequest)
+		if !c.checkPost(w, r) {
 			return
-		}
-		if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(c.csrfToken())) != 1 {
-			http.Error(w, "invalid CSRF token", http.StatusForbidden)
-			return
-		}
-		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-			http.Error(w, "cross-site request refused", http.StatusForbidden)
-			return
-		}
-		if o := r.Header.Get("Origin"); o != "" {
-			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
-				return
-			}
 		}
 		back, err := fn(r)
 		if err != nil {
@@ -367,6 +362,29 @@ func (c *Console) post(fn func(r *http.Request) (string, error)) http.HandlerFun
 		}
 		http.Redirect(w, r, back, http.StatusSeeOther)
 	}
+}
+
+// checkPost parses the form and refuses cross-site and CSRF-less posts.
+func (c *Console) checkPost(w http.ResponseWriter, r *http.Request) bool {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(c.csrfToken())) != 1 {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		http.Error(w, "cross-site request refused", http.StatusForbidden)
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Console) audit(ctx context.Context, tool, target, reason string) {
@@ -550,6 +568,7 @@ type hostRow struct {
 	Activity store.HostActivity
 	Rules    []string
 	Spark    []int64
+	Route    *route.Choice
 }
 
 func (c *Console) hosts(w http.ResponseWriter, r *http.Request) {
@@ -567,7 +586,12 @@ func (c *Console) hosts(w http.ResponseWriter, r *http.Request) {
 		if sp == nil {
 			sp = make([]int64, 24)
 		}
-		rows = append(rows, hostRow{Host: h, Activity: act[h.ID], Rules: c.activePolicy().RulesForHost(h), Spark: sp})
+		row := hostRow{Host: h, Activity: act[h.ID], Rules: c.activePolicy().RulesForHost(h), Spark: sp}
+		if c.Routes != nil {
+			ch := c.Routes.Choose(ctx, h)
+			row.Route = &ch
+		}
+		rows = append(rows, row)
 	}
 	c.render(w, r, "hosts", "Hosts", rows)
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/policy"
 	"github.com/nguyencongnamit/ssh-mcp/internal/protocol"
 	"github.com/nguyencongnamit/ssh-mcp/internal/redact"
+	"github.com/nguyencongnamit/ssh-mcp/internal/route"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
 	"github.com/nguyencongnamit/ssh-mcp/internal/winssm"
@@ -81,6 +82,12 @@ type LiveExecer interface {
 	Exec(ctx context.Context, host inventory.Host, keyID string, req protocol.Request) (*live.Result, error)
 }
 
+// RouteChooser describes how each host is reached (route.Router).
+type RouteChooser interface {
+	Choose(ctx context.Context, h inventory.Host) route.Choice
+	HasSSH(h inventory.Host) bool
+}
+
 // SandboxRunner runs sandbox commands (sandbox.Runner in production).
 type SandboxRunner interface {
 	Run(ctx context.Context, mirror, hostDir, script string) (*sandbox.Result, error)
@@ -126,7 +133,7 @@ func (s *Server) MCPServer() *mcp.Server {
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}
 
 	mcp.AddTool(ms, &mcp.Tool{Name: ToolListHosts, Annotations: ro,
-		Description: "List the hosts you are allowed to inspect, with their tags."}, s.listHosts)
+		Description: "List the hosts you are allowed to inspect, with their tags and, when check-in agents are on, how each is reached: route (agent, ssh, ssm_doc or none), routes available, last agent check-in, and trust (what runs the tools on the host)."}, s.listHosts)
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolHostOverview, Annotations: ro,
 		Description: "Kernel, uptime, memory, disk usage, CPU count and OS release of a host."}, liveTool[HostArgs](s, protocol.ToolHostOverview))
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolPS, Annotations: ro,
@@ -648,7 +655,20 @@ func (s *Server) listHosts(ctx context.Context, req *mcp.CallToolRequest, _ stru
 			}
 			tags = append(tags, "os="+osName)
 		}
-		fmt.Fprintf(&b, "%s\t%s\t%s\n", h.ID, h.Name, strings.Join(tags, ","))
+		fmt.Fprintf(&b, "%s\t%s\t%s", h.ID, h.Name, strings.Join(tags, ","))
+		if rc, ok := s.Live.(RouteChooser); ok {
+			c := rc.Choose(ctx, h)
+			seen := "-"
+			if !c.Agent.LastSeen.IsZero() {
+				seen = c.Agent.LastSeen.UTC().Format(time.RFC3339)
+			}
+			avail := strings.Join(c.Available, ",")
+			if avail == "" {
+				avail = "-"
+			}
+			fmt.Fprintf(&b, "\troute=%s\troutes=%s\tlast_check_in=%s\ttrust=%s", c.Route, avail, seen, c.Trust)
+		}
+		b.WriteByte('\n')
 	}
 	if b.Len() == 0 {
 		b.WriteString("(no hosts visible to you)\n")
@@ -663,6 +683,9 @@ func (s *Server) sandboxExec(ctx context.Context, req *mcp.CallToolRequest, in S
 	}
 	if cc.host.IsWindows() {
 		return s.refuse(ctx, cc, "sandbox_exec is not available on Windows hosts; use read_file/tail_file, or mount a snapshot on a forensic host"), nil, nil
+	}
+	if rc, ok := s.Live.(RouteChooser); ok && !rc.HasSSH(cc.host) {
+		return s.refuse(ctx, cc, "sandbox_exec needs the SSH route (the mirror is an SFTP mount); this host is reached only through its check-in agent: use read_file, list_dir and tail_file"), nil, nil
 	}
 	if len(in.Command) == 0 || len(in.Command) > sandbox.MaxScriptBytes {
 		return s.refuse(ctx, cc, fmt.Sprintf("command must be 1-%d bytes", sandbox.MaxScriptBytes)), nil, nil
