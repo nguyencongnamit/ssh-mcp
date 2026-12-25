@@ -21,6 +21,9 @@ import (
 func sleeper(t *testing.T, bin string, env []string, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
+	if env == nil {
+		env = []string{"PATH=/usr/bin:/bin"} // not the caller's environment
+	}
 	cmd.Env = env
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -67,15 +70,18 @@ func TestProcDetailEnvNamesNeverValues(t *testing.T) {
 }
 
 func TestProcDetailDeletedBinary(t *testing.T) {
-	sleep, _ := exec.LookPath("sleep")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	implant := filepath.Join(dir, ".implant")
-	b, _ := os.ReadFile(sleep)
+	b, _ := os.ReadFile(self)
 	if err := os.WriteFile(implant, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	want := fileSHA(t, implant)
-	cmd := sleeper(t, implant, nil, "30")
+	cmd := sleeper(t, implant, nil, "--sleep")
 	if err := os.Remove(implant); err != nil {
 		t.Fatal(err)
 	}
@@ -96,8 +102,14 @@ func TestProcDetailCapsHugeCmdline(t *testing.T) {
 	if !st.OK {
 		t.Fatalf("%+v", st)
 	}
-	if !strings.Contains(out, "[truncated]") || strings.Count(out, "A") > maxCmdline {
-		t.Errorf("cmdline not capped (%d A's)", strings.Count(out, "A"))
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "cmdline:") {
+			line = l
+		}
+	}
+	if !strings.HasSuffix(line, "[truncated]") || strings.Count(line, "A") > maxCmdline || strings.Count(line, "A") < maxCmdline/2 {
+		t.Errorf("cmdline not capped (%d A's):\n%s", strings.Count(line, "A"), out)
 	}
 }
 
@@ -157,5 +169,15 @@ func TestEnvNames(t *testing.T) {
 	n, odd := envNames([]byte("A=1\x00B_2=secret\x00=x\x00bad-name=1\x00A=2\x00\x00"))
 	if strings.Join(n, ",") != "A,B_2" || odd != 2 {
 		t.Fatalf("%v %d", n, odd)
+	}
+}
+
+func TestStartTimeBounded(t *testing.T) {
+	boot := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got := startTime(boot, 150*clkTck); !got.Equal(boot.Add(150 * time.Second)) {
+		t.Fatalf("got %v", got)
+	}
+	if !startTime(boot, ^uint64(0)).IsZero() || !startTime(time.Time{}, 1).IsZero() {
+		t.Fatal("out-of-range ticks gave a time")
 	}
 }

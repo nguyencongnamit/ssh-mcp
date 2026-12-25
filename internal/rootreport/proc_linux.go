@@ -167,10 +167,13 @@ func (r *Reporter) bootTime() time.Time {
 }
 
 func startTime(boot time.Time, ticks uint64) time.Time {
-	if boot.IsZero() {
+	// /proc/<pid>/stat is the kernel's, but bound it anyway: more than
+	// 100 years of ticks is not a start time.
+	const maxTicks = 100 * 366 * 24 * 3600 * clkTck
+	if boot.IsZero() || ticks > maxTicks {
 		return time.Time{}
 	}
-	return boot.Add(time.Duration(ticks) * time.Second / clkTck).UTC()
+	return boot.Add(time.Duration(int64(ticks)) * time.Second / clkTck).UTC()
 }
 
 func (r *Reporter) accounts() []Account {

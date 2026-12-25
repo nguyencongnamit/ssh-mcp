@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,6 +41,24 @@ func TestMain(m *testing.M) {
 			uid, _ := strconv.Atoi(os.Getenv("SSH_MCP_AGENT_UID"))
 			if err := ServeConn(context.Background(), r, uid); err != nil {
 				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		case "--sleep":
+			// A planted process for proc_detail tests (a copy of this
+			// binary, independent of the system's coreutils).
+			time.Sleep(30 * time.Second)
+			os.Exit(0)
+		case "--drop-caps-probe":
+			if err := DropAllCaps(); err != nil {
+				if errors.Is(err, errNoAllThreads) {
+					os.Exit(3)
+				}
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			if caps, err := EffectiveCaps(); err != nil || caps != 0 {
+				fmt.Fprintf(os.Stderr, "effective caps after drop: %x %v\n", caps, err)
 				os.Exit(1)
 			}
 			os.Exit(0)
@@ -408,14 +427,16 @@ func TestDropAllCaps(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
 	}
-	if err := DropAllCaps(); err != nil {
-		if errors.Is(err, errNoAllThreads) {
-			t.Skip("cgo build (race detector): capability changes are tested in the e2e suite")
-		}
-		t.Fatal(err)
-	}
-	caps, err := EffectiveCaps()
-	if err != nil || caps != 0 {
-		t.Fatalf("effective caps after drop: %x %v", caps, err)
+	// In a child: dropping capabilities in this process would change what
+	// every later test can read in /proc.
+	self, _ := os.Executable()
+	out, err := exec.Command(self, "--drop-caps-probe").CombinedOutput()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &ee) && ee.ExitCode() == 3:
+		t.Skip("cgo build (race detector): capability changes are tested in the e2e suite")
+	default:
+		t.Fatalf("%v: %s", err, out)
 	}
 }

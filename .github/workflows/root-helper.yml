@@ -62,7 +62,7 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -C planted@ci -f /tmp/planted
           sudo install -d -o ci-svc -m 0700 /home/ci-svc/.ssh
           sudo install -o ci-svc -m 0600 /tmp/planted.pub /home/ci-svc/.ssh/authorized_keys
-          sudo -u ci-svc ln -s /etc/shadow /home/ci-svc/.bashrc
+          sudo -u ci-svc ln -sfn /etc/shadow /home/ci-svc/.bashrc   # replaces the skel .bashrc
           sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool persistence -args '{"days":2}' | tee /tmp/persist.txt
           grep -q '/var/tmp/.cache/upd' /tmp/persist.txt || { echo "::error::root crontab missing"; exit 1; }
           grep -q "$(ssh-keygen -lf /tmp/planted.pub | awk '{print $2}')" /tmp/persist.txt || { echo "::error::fingerprint missing"; exit 1; }
