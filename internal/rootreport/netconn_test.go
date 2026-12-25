@@ -94,8 +94,8 @@ func TestFormatSocketsOrder(t *testing.T) {
 	}
 }
 
-func TestParsePasswd(t *testing.T) {
-	a := parsePasswd(strings.NewReader("root:x:0:0:root:/root:/bin/bash\n+nis::0:0:::\nbad\nsvc:x:1001:1001::../etc:/bin/sh\ntoor:x:0:0::/:/bin/sh\nweb:x:33:33::/var/www:/usr/sbin/nologin\n"))
+func TestParseAccounts(t *testing.T) {
+	a := parseAccounts(strings.NewReader("root:x:0:0:root:/root:/bin/bash\n+nis::0:0:::\nbad\nsvc:x:1001:1001::../etc:/bin/sh\ntoor:x:0:0::/:/bin/sh\nweb:x:33:33::/var/www:/usr/sbin/nologin\n"))
 	if len(a) != 4 {
 		t.Fatalf("%+v", a)
 	}

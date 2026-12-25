@@ -18,9 +18,9 @@ type Account struct {
 	Shell string
 }
 
-// parsePasswd reads /etc/passwd. Entries with a relative or unclean home
+// parseAccounts reads the account database (/etc/passwd: names, uids, homes, shells; it holds no passwords). Entries with a relative or unclean home
 // keep it as "" so no file under them is ever read.
-func parsePasswd(r io.Reader) []Account {
+func parseAccounts(r io.Reader) []Account {
 	var out []Account
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 4096), 4096)

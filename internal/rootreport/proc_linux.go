@@ -181,7 +181,7 @@ func (r *Reporter) accounts() []Account {
 	if err != nil {
 		return nil
 	}
-	return parsePasswd(bytes.NewReader(b))
+	return parseAccounts(bytes.NewReader(b))
 }
 
 // fdTargets lists a process's open descriptors (link targets).
