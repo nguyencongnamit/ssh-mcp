@@ -19,6 +19,7 @@ returns redacted text inside an untrusted-data fence.
 | `docker_logs` | live | read-only Docker proxy, `GET /containers/{id}/logs` (never follow) | `container` (validated), `lines` ≤ 2000, `since_seconds` ≤ 7 d |
 | `net_connections` | root helper | `/proc/net/{tcp,tcp6,udp,udp6}` + every process's fds | none; every socket with PID, process and user |
 | `proc_detail` | root helper | `/proc/<pid>/` through one directory descriptor | `pid` (integer, 1–4194304) |
+| `persistence` | root helper | fixed list of cron, systemd, ssh, loader, sudoers and shell start-up locations | `days` ≤ 90 (default 14) |
 | `sandbox_exec` | sandbox | `/bin/sh -c` inside bubblewrap | `command`; mirror at `/targets/<host-id>`, read-only; 30 s, 256 KiB output |
 
 Adding a live tool means adding a schema in `internal/protocol`, a fixed argv
@@ -87,6 +88,17 @@ Docker proxy:
 |---|---|---|
 | `net_connections` | every TCP/UDP socket: protocol, state, local and remote address, owning PID, process name and user; established first | none |
 | `proc_detail` | one process: executable path, a `deleted` flag and the SHA-256 of the running binary (read through `/proc/<pid>/exe`, so it works after the file was deleted), parent chain to PID 1, user, start time, command line (4 KiB), cwd, root, open file descriptors, its sockets, deleted mapped files, anonymous writable+executable mappings, and environment variable **names** | `pid` |
+
+| `persistence` | a "look first" list, then: uid-0 accounts and accounts with a login shell; `/etc/ld.so.preload`; `/etc/crontab`, `cron.d`, periodic jobs and their changes; every user crontab and at job; systemd units, timers, sockets and paths (system and per-user) changed in the window, and units enabled in the window; every `authorized_keys` line as type, **SHA-256 fingerprint**, comment and options (never the key); `sudoers.d` as a listing (never content); shell, loader (`ld.so.conf.d`), PAM and motd files changed in the window | `days` |
+
+`persistence` reads a fixed list of places; the only argument is the day
+count. A file counts as changed if its mtime **or** ctime is in the
+window: `touch -d` can backdate mtime, not ctime. In users' homes it
+refuses files the user does not own and files with more than one hard
+link, and no path component may be a symbolic link. So a planted
+`~/.bashrc -> /etc/shadow` is reported as a link and never read with
+root's rights. The built-in deny list (`/etc/shadow`, private keys, …)
+applies to every file it reads.
 
 `proc_detail` opens `/proc/<pid>` once and reads everything through that
 directory descriptor, so a PID reused by another process mid-read cannot

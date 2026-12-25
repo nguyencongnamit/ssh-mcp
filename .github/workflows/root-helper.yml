@@ -55,6 +55,21 @@ jobs:
           if grep -q 'do-not-leak-4242' /tmp/proc.txt; then echo "::error::environment value leaked"; exit 1; fi
           # agent-ro alone cannot read another user's environment or exe.
           if sudo -u agent-ro cat /proc/$pid/environ 2>/dev/null | grep -q CI_SECRET; then echo "::error::test proves nothing"; exit 1; fi
+      - name: persistence finds planted crontab and key, never follows a planted link
+        run: |
+          echo '*/5 * * * * /var/tmp/.cache/upd' | sudo crontab -
+          sudo useradd -m -s /usr/sbin/nologin ci-svc
+          ssh-keygen -q -t ed25519 -N '' -C planted@ci -f /tmp/planted
+          sudo install -d -o ci-svc -m 0700 /home/ci-svc/.ssh
+          sudo install -o ci-svc -m 0600 /tmp/planted.pub /home/ci-svc/.ssh/authorized_keys
+          sudo -u ci-svc ln -s /etc/shadow /home/ci-svc/.bashrc
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool persistence -args '{"days":2}' | tee /tmp/persist.txt
+          grep -q '/var/tmp/.cache/upd' /tmp/persist.txt || { echo "::error::root crontab missing"; exit 1; }
+          grep -q "$(ssh-keygen -lf /tmp/planted.pub | awk '{print $2}')" /tmp/persist.txt || { echo "::error::fingerprint missing"; exit 1; }
+          if grep -qF "$(awk '{print $2}' /tmp/planted.pub)" /tmp/persist.txt; then echo "::error::key body printed"; exit 1; fi
+          # /etc/shadow lines look like name:hash:19000:0:99999:7:::
+          if grep -qE ':[0-9]{4,5}:[0-9]*:99999:' /tmp/persist.txt; then echo "::error::shadow content leaked"; exit 1; fi
+          grep -q 'symbolic link' /tmp/persist.txt || { echo "::error::planted link not reported"; exit 1; }
       - name: Other users and bad certificates are refused
         run: |
           if sudo -u nobody rootprobe -ca /tmp/probe-ca -tool net_connections; then

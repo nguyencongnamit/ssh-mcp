@@ -41,6 +41,13 @@ RUN mkdir -p /var/log/app /etc/app \
  && ln -s /root/canary /var/log/app/link-to-root \
  && ln -s /etc/app/.env /var/log/app/link-to-env \
  && ln -s /etc/app/app.conf /var/log/app/link-to-conf
+# A fake intrusion for the runtime evidence tests (implant.sh, run at start):
+# a service account with a planted key. Never on a real host.
+RUN useradd -m -s /usr/sbin/nologin svc-backup \
+ && mkdir -p /usr/local/share/testbed \
+ && ssh-keygen -q -t ed25519 -N '' -C implant@testbed -f /tmp/implant \
+ && mv /tmp/implant.pub /usr/local/share/testbed/implant.pub && rm -f /tmp/implant
+COPY implant.sh /usr/local/sbin/testbed-implant
 # No systemd in the container: the entrypoint starts the root helper the way
 # its unit would (as root, on /run/ssh-mcp/root.sock), then sshd.
 COPY entrypoint.sh /usr/local/sbin/testbed-entrypoint

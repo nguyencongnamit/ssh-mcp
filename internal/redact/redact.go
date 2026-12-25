@@ -113,13 +113,49 @@ func replace(rule Rule, s string, total *int) string {
 var tokenRe = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
 
 func entropyPass(s string, total *int) string {
-	return tokenRe.ReplaceAllStringFunc(s, func(tok string) string {
+	return replaceTokens(s, func(tok string, start int) string {
+		if isFingerprint(s, tok, start) {
+			return tok
+		}
 		if looksLikeSecret(tok) {
 			*total++
 			return mask
 		}
 		return tok
 	})
+}
+
+func replaceTokens(s string, f func(tok string, start int) string) string {
+	idx := tokenRe.FindAllStringIndex(s, -1)
+	if len(idx) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range idx {
+		b.WriteString(s[last:m[0]])
+		b.WriteString(f(s[m[0]:m[1]], m[0]))
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// isFingerprint reports whether tok is an OpenSSH SHA-256 key fingerprint
+// ("SHA256:" and exactly 43 unpadded base64 characters, then a boundary).
+// It is a hash of a public key, the one form persistence and
+// incident_snapshot show keys in, and must stay readable.
+func isFingerprint(s, tok string, start int) bool {
+	const prefix = "SHA256:"
+	if start < len(prefix) || s[start-len(prefix):start] != prefix || len(tok) != 43 {
+		return false
+	}
+	if start > len(prefix) {
+		if c := s[start-len(prefix)-1]; c != ' ' && c != '\t' && c != '\n' && c != '(' && c != '=' && c != '"' {
+			return false
+		}
+	}
+	return !strings.ContainsAny(tok, "_-=")
 }
 
 // looksLikeSecret flags long mixed-class strings with high Shannon entropy.

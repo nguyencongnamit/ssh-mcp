@@ -46,6 +46,23 @@ func TestMCPProcDetail(t *testing.T) {
 	expect(t, "proc_detail missing pid", out, true, isErr, []string{"no process"}, nil)
 }
 
+// persistence finds the planted crontab, key and preload line, and shows
+// the key as a fingerprint only.
+func TestMCPPersistence(t *testing.T) {
+	fp, err := inTarget(t, "root", "ssh-keygen", "-lf", "/home/svc-backup/.ssh/authorized_keys")
+	if err != nil {
+		t.Fatal(fp, err)
+	}
+	body, _ := inTarget(t, "root", "cut", "-d", " ", "-f", "2", "/home/svc-backup/.ssh/authorized_keys")
+	cs := session(t, "ops-bot")
+	out, isErr := call(t, cs, "persistence", map[string]any{"host": "web-1", "days": 30})
+	expect(t, "persistence", out, false, isErr, []string{
+		"# look first:", "user crontab /var/spool/cron", "svc-backup", "/tmp/.kworkerd",
+		strings.Fields(fp)[1], `comment="implant@testbed"`, "has 1 authorized key(s) but no login shell",
+		"/etc/ld.so.preload loads", "libc.so.6",
+	}, []string{strings.TrimSpace(body), "$6$"})
+}
+
 // Only agent-ro may open the root helper's socket.
 func TestRootSocketPermissions(t *testing.T) {
 	out, err := inTarget(t, "root", "stat", "-c", "%a %U %G", "/run/ssh-mcp/root.sock")

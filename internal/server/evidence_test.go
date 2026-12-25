@@ -22,13 +22,17 @@ func TestRuntimeEvidenceTools(t *testing.T) {
 	if _, isErr := call(t, cs, protocol.ToolNetConnections, map[string]any{"host": "web-staging"}); isErr || h.live.calls[1].Tool != protocol.ToolNetConnections {
 		t.Fatal("net_connections not routed")
 	}
+	// The server validates; the helper on the host clamps days to 90 again.
+	if _, isErr := call(t, cs, protocol.ToolPersistence, map[string]any{"host": "web-staging", "days": 500}); isErr || h.live.calls[2].Tool != protocol.ToolPersistence {
+		t.Fatalf("persistence not routed: %+v", h.live.calls)
+	}
 	// Bad PIDs never leave the server.
 	for _, pid := range []int{0, -1, protocol.MaxPID + 1} {
 		if out, isErr := call(t, cs, protocol.ToolProcDetail, map[string]any{"host": "web-staging", "pid": pid}); !isErr {
 			t.Fatalf("pid %d accepted: %s", pid, out)
 		}
 	}
-	if h.live.n() != 2 {
+	if h.live.n() != 3 {
 		t.Fatalf("refused calls reached the host: %d", h.live.n())
 	}
 	// Linux-only on Windows hosts, with a pointer to the Windows tool.

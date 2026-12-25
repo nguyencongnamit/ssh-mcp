@@ -48,7 +48,7 @@ var KnownTools = []string{
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
-	protocol.ToolNetConnections, protocol.ToolProcDetail,
+	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence,
 }
 
 // linuxRootHint tells a caller what to use on Windows instead of a Linux
@@ -152,6 +152,11 @@ func (s *Server) MCPServer() *mcp.Server {
 		Description: "Linux hosts with the root helper: one process in depth - executable path and SHA-256 (also for a binary " +
 			"deleted from disk), parent chain to PID 1, user, start time, command line, cwd, open file descriptors, its " +
 			"sockets, deleted mapped files and environment variable NAMES (never values)."}, liveTool[ProcArgs](s, protocol.ToolProcDetail))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolPersistence, Annotations: ro,
+		Description: "Linux hosts with the root helper: persistence locations - root and user crontabs, cron.d and periodic jobs, " +
+			"at jobs, systemd units and timers changed in the last N days (and units enabled then), authorized_keys as " +
+			"SHA-256 fingerprints (never key bodies), /etc/ld.so.preload, sudoers.d listing, uid-0 accounts, and shell, " +
+			"loader and PAM start-up files changed in the window. Starts with a 'look first' list."}, liveTool[PersistenceArgs](s, protocol.ToolPersistence))
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Linux hosts: run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +
@@ -202,6 +207,12 @@ type PSArgs struct {
 type ProcArgs struct {
 	Host string `json:"host" jsonschema:"host ID or Name tag"`
 	PID  int    `json:"pid" jsonschema:"process ID (integer), e.g. from ps or net_connections"`
+}
+
+// PersistenceArgs for persistence.
+type PersistenceArgs struct {
+	Host string `json:"host" jsonschema:"host ID or Name tag"`
+	Days int    `json:"days,omitempty" jsonschema:"flag changes in the last N days (default 14, max 90)"`
 }
 
 // PageArgs selects a Windows host and an output page.
@@ -307,21 +318,22 @@ type SandboxArgs struct {
 // hostOf extracts the host field from any arg struct.
 type hostOf interface{ hostKey() string }
 
-func (a HostArgs) hostKey() string       { return a.Host }
-func (a PSArgs) hostKey() string         { return a.Host }
-func (a JournalArgs) hostKey() string    { return a.Host }
-func (a UnitArgs) hostKey() string       { return a.Host }
-func (a FileArgs) hostKey() string       { return a.Host }
-func (a TailArgs) hostKey() string       { return a.Host }
-func (a DirArgs) hostKey() string        { return a.Host }
-func (a DockerPSArgs) hostKey() string   { return a.Host }
-func (a DockerLogsArgs) hostKey() string { return a.Host }
-func (a PageArgs) hostKey() string       { return a.Host }
-func (a ProcArgs) hostKey() string       { return a.Host }
-func (a EventLogArgs) hostKey() string   { return a.Host }
-func (a ServicesArgs) hostKey() string   { return a.Host }
-func (a TasksArgs) hostKey() string      { return a.Host }
-func (a DefenderArgs) hostKey() string   { return a.Host }
+func (a HostArgs) hostKey() string        { return a.Host }
+func (a PSArgs) hostKey() string          { return a.Host }
+func (a JournalArgs) hostKey() string     { return a.Host }
+func (a UnitArgs) hostKey() string        { return a.Host }
+func (a FileArgs) hostKey() string        { return a.Host }
+func (a TailArgs) hostKey() string        { return a.Host }
+func (a DirArgs) hostKey() string         { return a.Host }
+func (a DockerPSArgs) hostKey() string    { return a.Host }
+func (a DockerLogsArgs) hostKey() string  { return a.Host }
+func (a PageArgs) hostKey() string        { return a.Host }
+func (a ProcArgs) hostKey() string        { return a.Host }
+func (a PersistenceArgs) hostKey() string { return a.Host }
+func (a EventLogArgs) hostKey() string    { return a.Host }
+func (a ServicesArgs) hostKey() string    { return a.Host }
+func (a TasksArgs) hostKey() string       { return a.Host }
+func (a DefenderArgs) hostKey() string    { return a.Host }
 
 // helperArgs strips the host field, leaving what the helper expects.
 func helperArgs(v any) (json.RawMessage, error) {
