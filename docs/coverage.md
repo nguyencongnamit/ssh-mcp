@@ -7,8 +7,8 @@ with a reason, never sent another way behind your back.
 Routes:
 
 - **ssh**: agentless, SSH over SSM, direct or a jump host (Linux).
-- **agent**: the [check-in agent](agent.md), outbound HTTPS from the host (Linux; Windows
-  subset built, not yet routed).
+- **agent**: the [check-in agent](agent.md), outbound HTTPS from the host (Linux; on Windows
+  the five tools below, routed per call).
 - **ssm_doc**: fixed SSM Command documents (Windows).
 
 Trust is what the host-side code runs as: `agent-ro` (unprivileged), `root-report` (the
@@ -40,7 +40,7 @@ heartbeat, diffed in the console) and a **silence alert** for hosts that stop ch
 
 ## Windows
 
-| Tool | Route: ssm_doc | Route: agent (built, not yet routed) | Runs as |
+| Tool | Route: ssm_doc | Route: agent | Runs as |
 |---|---|---|---|
 | `host_overview`, `ps` | ✓ | ✓ (Win32, no PowerShell) | SSM-doc-root / agent service account |
 | `read_file`, `tail_file`, `list_dir` | ✓ | ✓ (same path rules plus no reparse points) | SSM-doc-root / agent service account |
@@ -49,8 +49,9 @@ heartbeat, diffed in the console) and a **silence alert** for hosts that stop ch
 | `incident_snapshot` | ✓ | ✗ | SSM-doc-root |
 | `memory_capture` | ✗ | ✗ | — |
 
-A Windows host stays on `ssm_doc` until the agent catalog covers these tools; its agent
-can still enrol and send heartbeats (baseline, silence alert).
+The route is chosen per call: the five agent tools go to a checking-in agent, the rest
+to `ssm_doc`. A Windows host with `transport: agent` (no SSM, for example on-premises)
+has only the five; the others are refused with the reason.
 
 ## Forensic hosts
 

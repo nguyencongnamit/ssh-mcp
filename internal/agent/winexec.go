@@ -21,13 +21,15 @@ import (
 
 // The Windows agent runs a subset of the catalog in Go, through Win32
 // calls only: no PowerShell, no process is started. The rest of the
-// Windows tools stay on the SSM document route, and the server keeps
-// Windows hosts on that route until this catalog covers them. Paths take
+// Windows tools stay on the SSM document route: the server routes each
+// call by tool (route.Router.ChooseTool). Paths are checked against the
+// Windows path policy the certificate carries (WinPathsExtension), never
+// the Linux one. Paths take
 // the same checks as the SSM documents (winssm.CleanPath: no UNC, device,
 // stream, 8.3 or dot-segment paths) and reparse points are refused.
 
 // WinTools are the tools the Windows agent runs.
-var WinTools = []string{protocol.ToolHostOverview, protocol.ToolPS, protocol.ToolListDir, protocol.ToolReadFile, protocol.ToolTailFile}
+var WinTools = protocol.WindowsAgentTools
 
 // WinSys reads host state (Win32 on Windows; fakes in tests).
 type WinSys interface {
@@ -73,7 +75,7 @@ func (e *WinExecutor) prepare(t *agentproto.Task) (*pathpolicy.Policy, error) {
 	if !slices.Contains(cert.ValidPrincipals, ca.PrincipalLive) {
 		return nil, refused("certificate is not a live-tool certificate")
 	}
-	paths, err := helper.CertPolicy(auth, caKeys)
+	paths, err := helper.CertWinPolicy(auth, caKeys)
 	if err != nil {
 		return nil, refused("%v", err)
 	}

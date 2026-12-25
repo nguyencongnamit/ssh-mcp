@@ -85,8 +85,8 @@ func LoadStatic(path string) (*Static, error) {
 		switch doc.Hosts[i].OS {
 		case "", "linux":
 		case OSWindows:
-			if doc.Hosts[i].Transport != "ssm" {
-				return nil, fmt.Errorf("%s: windows host %q must use the ssm transport", path, h.ID)
+			if t := doc.Hosts[i].Transport; t != "ssm" && t != "agent" {
+				return nil, fmt.Errorf("%s: windows host %q must use the ssm or agent transport", path, h.ID)
 			}
 		default:
 			return nil, fmt.Errorf("%s: host %q: unknown os %q (linux or windows)", path, h.ID, h.OS)

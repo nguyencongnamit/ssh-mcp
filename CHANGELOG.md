@@ -19,7 +19,7 @@ All notable changes are documented here. The format follows
   silence alert. Optional evidence journal ring buffer and the `recent_activity` tool. systemd sandbox
   (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
   releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service with a Go-only catalog
-  subset (not yet routed; needs a manual test). See [docs/agent.md](docs/agent.md).
+  subset, routed per call (the rest stays on SSM documents; needs a manual test). See [docs/agent.md](docs/agent.md).
 - **Routing** per host, tag or group (`routing:`; default agent → ssh → ssm_doc), `transport: agent` for
   hosts never reached over SSH, and route, available routes, last check-in and trust in `list_hosts` and the
   console. [docs/coverage.md](docs/coverage.md) lists every tool per route.

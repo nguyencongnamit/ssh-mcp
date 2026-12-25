@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/agenthub"
+	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/live"
@@ -149,24 +150,31 @@ type Choice struct {
 // check-in agent (no SSH at all).
 const TransportAgent = "agent"
 
-// Choose picks the route for h.
+// Choose picks the route for h, as list_hosts reports it. On a Windows
+// host the agent runs only part of the catalog: ChooseTool picks per call.
 func (r *Router) Choose(ctx context.Context, h inventory.Host) Choice {
+	return r.ChooseTool(ctx, h, "")
+}
+
+// ChooseTool picks the route for one call of tool on h ("" = any tool).
+// A Windows agent is usable only for protocol.WindowsAgentTools; the
+// other Windows tools fall through to the SSM documents.
+func (r *Router) ChooseTool(ctx context.Context, h inventory.Host, tool string) Choice {
 	var c Choice
 	usable := map[string]bool{}
 	if r.Hub != nil {
 		c.Agent = r.Hub.Status(ctx, h.ID)
 		if c.Agent.Enrolled && !c.Agent.Revoked {
 			c.Available = append(c.Available, Agent)
-			// The Windows agent's tool catalog is not wired yet: Windows
-			// hosts keep using the SSM documents.
-			usable[Agent] = c.Agent.Online && !h.IsWindows()
+			winOK := tool == "" || slices.Contains(protocol.WindowsAgentTools, tool)
+			usable[Agent] = c.Agent.Online && (!h.IsWindows() || winOK)
 		}
 	}
 	if !h.IsWindows() && h.Transport != TransportAgent {
 		c.Available = append(c.Available, SSH)
 		usable[SSH] = r.SSH != nil
 	}
-	if h.IsWindows() && r.Windows {
+	if h.IsWindows() && r.Windows && h.Transport != TransportAgent {
 		c.Available = append(c.Available, SSMDoc)
 		usable[SSMDoc] = true
 	}
@@ -180,7 +188,10 @@ func (r *Router) Choose(ctx context.Context, h inventory.Host) Choice {
 	if c.Route == "" {
 		c.Route = None
 		switch {
-		case slices.Contains(order, Agent) && c.Agent.Enrolled && !c.Agent.Revoked && !h.IsWindows():
+		case h.IsWindows() && c.Agent.Online && tool != "" && !slices.Contains(protocol.WindowsAgentTools, tool):
+			c.Reason = fmt.Sprintf("%s is not on the Windows agent (it runs %s); the SSM document route is not available for this host",
+				tool, strings.Join(protocol.WindowsAgentTools, ", "))
+		case slices.Contains(order, Agent) && c.Agent.Enrolled && !c.Agent.Revoked:
 			c.Reason = offline(c.Agent)
 		case len(c.Available) == 0:
 			c.Reason = "no route to this host: no SSH transport and no enrolled agent"
@@ -232,6 +243,33 @@ func (r *Router) Exec(ctx context.Context, h inventory.Host, keyID string, req p
 		return r.SSH.Exec(ctx, h, keyID, req)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNoRoute, c.Reason)
+}
+
+// WindowsAgentRoute reports whether a call of tool on the Windows host h
+// goes to its check-in agent. err is set when the host has an agent (or
+// is reached only by one) and the call cannot run anywhere; useAgent and
+// err both unset means the call belongs on the SSM documents.
+func (r *Router) WindowsAgentRoute(ctx context.Context, h inventory.Host, tool string) (useAgent bool, err error) {
+	c := r.ChooseTool(ctx, h, tool)
+	switch c.Route {
+	case Agent:
+		return true, nil
+	case None:
+		if slices.Contains(c.Available, Agent) || h.Transport == TransportAgent {
+			return false, fmt.Errorf("%w: %s", ErrNoRoute, c.Reason)
+		}
+	}
+	return false, nil
+}
+
+// ExecWindowsAgent runs one Windows tool through the host's agent.
+// winPaths is the server's Windows path policy (JSON), carried on the
+// per-call certificate for the agent to enforce.
+func (r *Router) ExecWindowsAgent(ctx context.Context, h inventory.Host, keyID string, req protocol.Request, winPaths string) (*live.Result, error) {
+	if r.Hub == nil {
+		return nil, fmt.Errorf("%w: agents are not on for this server", ErrNoRoute)
+	}
+	return r.Hub.ExecExt(ctx, h, keyID, req, map[string]string{ca.WinPathsExtension: winPaths})
 }
 
 // ExecStream implements the server's StreamExecer, for the SSH route.

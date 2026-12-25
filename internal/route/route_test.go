@@ -74,7 +74,8 @@ func TestChoose(t *testing.T) {
 		{inventory.Host{ID: "nothing", Transport: TransportAgent}, None, "-", "", "no route"},
 		{inventory.Host{ID: "pinned-ssh", Transport: "ssm"}, SSH, "agent-ro", "agent,ssh", ""},
 		{inventory.Host{ID: "both-online", Transport: "ssm", Tags: map[string]string{"env": "prod"}}, SSH, "agent-ro", "agent,ssh", ""},
-		{inventory.Host{ID: "win-1", Transport: "ssm", OS: inventory.OSWindows}, SSMDoc, "SSM-doc-root", "agent,ssm_doc", ""},
+		{inventory.Host{ID: "win-1", Transport: "ssm", OS: inventory.OSWindows}, Agent, "agent", "agent,ssm_doc", ""},
+		{inventory.Host{ID: "win-2", Transport: "ssm", OS: inventory.OSWindows}, SSMDoc, "SSM-doc-root", "ssm_doc", ""},
 	}
 	for _, c := range cases {
 		ch := r.Choose(ctx, c.h)
@@ -132,5 +133,47 @@ func TestConfigValidate(t *testing.T) {
 		if err := c.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestChooseToolWindows(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	enrol(t, st, "win-ssm", true)
+	enrol(t, st, "win-agent", true)
+	enrol(t, st, "win-agent-never", false)
+	hub := &agenthub.Hub{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	r := &Router{Hub: hub, Windows: true}
+	ctx := context.Background()
+	winSSM := inventory.Host{ID: "win-ssm", Transport: "ssm", OS: inventory.OSWindows}
+	winAgent := inventory.Host{ID: "win-agent", Transport: TransportAgent, OS: inventory.OSWindows}
+	never := inventory.Host{ID: "win-agent-never", Transport: TransportAgent, OS: inventory.OSWindows}
+	noAgent := inventory.Host{ID: "win-plain", Transport: "ssm", OS: inventory.OSWindows}
+	cases := []struct {
+		h        inventory.Host
+		tool     string
+		useAgent bool
+		errLike  string
+	}{
+		{winSSM, protocol.ToolReadFile, true, ""},
+		{winSSM, "services", false, ""}, // SSM documents
+		{winAgent, protocol.ToolPS, true, ""},
+		{winAgent, "services", false, "not on the Windows agent"},
+		{never, protocol.ToolPS, false, "never checked in"},
+		{noAgent, protocol.ToolPS, false, ""},
+	}
+	for _, c := range cases {
+		use, err := r.WindowsAgentRoute(ctx, c.h, c.tool)
+		if use != c.useAgent || (c.errLike == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.errLike)) {
+			t.Errorf("%s %s: useAgent=%v err=%v, want %v %q", c.h.ID, c.tool, use, err, c.useAgent, c.errLike)
+		}
+	}
+	// A pinned rule wins: ssm_doc only.
+	r.Config = Config{Rules: []Rule{{Host: "win-ssm", Routes: []string{SSMDoc}}}}
+	if use, err := r.WindowsAgentRoute(ctx, winSSM, protocol.ToolPS); use || err != nil {
+		t.Errorf("pinned ssm_doc: %v %v", use, err)
 	}
 }

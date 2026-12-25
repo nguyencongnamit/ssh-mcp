@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,6 +82,13 @@ type WindowsExecer interface {
 // LiveExecer runs helper requests (live.Client in production).
 type LiveExecer interface {
 	Exec(ctx context.Context, host inventory.Host, keyID string, req protocol.Request) (*live.Result, error)
+}
+
+// WindowsAgentExecer runs a Windows tool through the host's check-in
+// agent when that is the call's route (route.Router).
+type WindowsAgentExecer interface {
+	WindowsAgentRoute(ctx context.Context, h inventory.Host, tool string) (bool, error)
+	ExecWindowsAgent(ctx context.Context, h inventory.Host, keyID string, req protocol.Request, winPaths string) (*live.Result, error)
 }
 
 // RouteChooser describes how each host is reached (route.Router).
@@ -601,7 +609,8 @@ func winTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 // document. cc has already passed identity, kill switch and policy checks
 // and has an allow record.
 func (s *Server) runWindows(ctx context.Context, cc *callCtx, tool string, raw json.RawMessage) *mcp.CallToolResult {
-	if s.Windows == nil {
+	wa, hasAgents := s.Live.(WindowsAgentExecer)
+	if s.Windows == nil && !hasAgents {
 		return s.refuse(ctx, cc, "windows hosts are not enabled on this server (windows.enabled)")
 	}
 	call, err := winssm.Normalize(tool, raw)
@@ -611,12 +620,70 @@ func (s *Server) runWindows(ctx context.Context, cc *callCtx, tool string, raw j
 	if call.PolicyPath != "" && !s.policy().CheckWindowsPath(call.PolicyPath, call.IsDir) {
 		return s.refuse(ctx, cc, "path denied by policy: "+call.Params["Path"])
 	}
+	if hasAgents {
+		useAgent, rerr := wa.WindowsAgentRoute(ctx, cc.host, tool)
+		if rerr != nil {
+			return s.finish(ctx, cc, "", "", rerr)
+		}
+		if useAgent {
+			agentArgs, aerr := winAgentArgs(tool, raw)
+			if aerr != nil {
+				return s.refuse(ctx, cc, aerr.Error())
+			}
+			winPaths, jerr := json.Marshal(s.policy().WindowsPaths)
+			if jerr != nil {
+				return s.finish(ctx, cc, "", "", jerr)
+			}
+			res, err := wa.ExecWindowsAgent(ctx, cc.host, keyID(cc), protocol.Request{Tool: tool, Args: agentArgs}, string(winPaths))
+			out, status := "", ""
+			if res != nil {
+				out, status = res.Output, fmt.Sprint(res.ExitCode)
+			}
+			return s.finish(ctx, cc, out, status, err)
+		}
+	}
+	if s.Windows == nil {
+		return s.refuse(ctx, cc, "windows hosts are not enabled on this server (windows.enabled)")
+	}
 	res, err := s.Windows.Run(ctx, cc.host, call, keyID(cc))
 	out, status := "", ""
 	if res != nil {
 		out, status = res.Output, res.Status
 	}
 	return s.finish(ctx, cc, out, status, err)
+}
+
+// winAgentArgs maps validated Windows tool arguments to the Windows
+// agent's (the Linux protocol shapes). The agent pages and sorts in one
+// fixed way: a cursor or sort it cannot honour is refused, not dropped.
+func winAgentArgs(tool string, raw json.RawMessage) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, err
+		}
+	}
+	keep := map[string][]string{
+		protocol.ToolHostOverview: {},
+		protocol.ToolPS:           {"limit"},
+		protocol.ToolListDir:      {"path"},
+		protocol.ToolReadFile:     {"path", "offset", "length"},
+		protocol.ToolTailFile:     {"path", "lines"},
+	}[tool]
+	out := map[string]json.RawMessage{}
+	for k, v := range m {
+		switch {
+		case slices.Contains(keep, k):
+			out[k] = v
+		case k == "cursor" && (string(v) == "0" || string(v) == "null"):
+		case k == "sort" && (string(v) == `""` || string(v) == "null"):
+		case k == "cursor" || k == "sort":
+			return nil, fmt.Errorf("%s on the Windows check-in agent does not take %q (it returns one page, in a fixed order)", tool, k)
+		default:
+			return nil, fmt.Errorf("%s: unexpected argument %q", tool, k)
+		}
+	}
+	return json.Marshal(out)
 }
 
 func pathOf(norm any) (string, bool, bool) {

@@ -63,8 +63,13 @@ func winBed(t *testing.T) (*WinExecutor, *ca.CA, *ca.CA, string) {
 
 func winTask(t *testing.T, c *ca.CA, tool, args string, paths string) *agentproto.Task {
 	t.Helper()
-	c.Paths = paths
-	eph, err := c.IssueLive("test", "")
+	// The Linux policy allows everything: only the Windows one may count.
+	c.Paths = `{"allow":["/"]}`
+	ext := map[string]string{}
+	if paths != "" {
+		ext[ca.WinPathsExtension] = paths
+	}
+	eph, err := c.IssueLiveExt("test", "", ext)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +107,7 @@ func TestWinExecutor(t *testing.T) {
 	for name, task := range map[string]*agentproto.Task{
 		"outside the floor (certificate allows C:\\)": winTask(t, good, "read_file", `{"path":"C:\\users\\admin\\secret.txt"}`, all),
 		"certificate does not allow":                  winTask(t, good, "read_file", `{"path":"`+jsonEsc(log)+`"}`, `{"allow":["/d/"]}`),
+		"no Windows path policy on the certificate":  winTask(t, good, "read_file", `{"path":"`+jsonEsc(log)+`"}`, ""),
 		"certificate from another CA":                 winTask(t, other, "read_file", `{"path":"`+jsonEsc(log)+`"}`, all),
 		"no certificate":                              {Tool: "ps", Args: json.RawMessage(`{}`)},
 		"dot segments":                                winTask(t, good, "read_file", `{"path":"C:\\inetpub\\..\\users\\admin\\secret.txt"}`, all),

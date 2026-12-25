@@ -274,6 +274,23 @@ func (h *Hub) Exec(ctx context.Context, host inventory.Host, keyID string, req p
 	return resultOf(r)
 }
 
+// ExecExt is Exec with extra certificate extensions on the task's
+// per-call certificate (the Windows path policy, for a Windows agent).
+func (h *Hub) ExecExt(ctx context.Context, host inventory.Host, keyID string, req protocol.Request, ext map[string]string) (*live.Result, error) {
+	timeout := h.Timeout
+	if timeout == 0 {
+		timeout = 45 * time.Second
+	}
+	if protocol.IsStreamTool(req.Tool) {
+		return nil, errors.New("evidence tools go through Evidence on the agent route")
+	}
+	r, err := h.submit(ctx, host, keyID, req, ext, timeout, nil)
+	if err != nil {
+		return nil, err
+	}
+	return resultOf(r)
+}
+
 func resultOf(r agentproto.Result) (*live.Result, error) {
 	res := &live.Result{Output: r.Output, ExitCode: r.ExitCode}
 	switch {

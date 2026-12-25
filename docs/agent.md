@@ -194,9 +194,15 @@ the host on the server.
 
 The Windows service runs `host_overview`, `ps`, `list_dir`, `read_file` and `tail_file`
 through Win32 calls only (no PowerShell, no child process), with the same path checks as
-the SSM documents plus a no-reparse-point walk. The router still sends Windows hosts to
-the SSM documents until the catalog covers the Windows tools. Unit tests run on the
-Windows CI runner; **the service needs a manual test on a real Windows Server host.**
+the SSM documents plus a no-reparse-point walk. The router picks per call: those five
+tools go to the agent when it is checking in (and the host's routes allow it); every
+other Windows tool goes to the SSM documents. A Windows host with `transport: agent`
+(no SSM) gets only the five. The per-call certificate carries the server's
+`windows_paths` policy in its own extension (`ssh-mcp-winpaths@ssh-mcp`); the agent
+enforces it with its local floor and refuses a certificate without one. On the agent
+route `ps` lists in PID order and `list_dir` by name, one page: a `cursor` or `sort`
+argument is refused there rather than ignored. Unit tests run on the Windows CI runner;
+**the service needs a manual test on a real Windows Server host.**
 
 ## macOS (design note, not built)
 

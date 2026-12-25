@@ -20,6 +20,10 @@ import (
 // accepts it; the helper reads it back from SSH_USER_AUTH (ExposeAuthInfo).
 const PathsExtension = "ssh-mcp-paths@ssh-mcp"
 
+// WinPathsExtension carries the server's Windows path policy ("/c/dir/"
+// form) on certificates for a Windows check-in agent.
+const WinPathsExtension = "ssh-mcp-winpaths@ssh-mcp"
+
 // CertPolicy extracts the path policy from the certificate this session
 // authenticated with. authInfo is the content of the file named by
 // SSH_USER_AUTH; caKeys is the content of TrustedUserCAKeys. The certificate
@@ -30,7 +34,17 @@ func CertPolicy(authInfo, caKeys []byte) (*pathpolicy.Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return policyFromCert(cert)
+	return policyFromCert(cert, PathsExtension)
+}
+
+// CertWinPolicy is CertPolicy for the Windows path policy. It fails closed
+// when the certificate carries none.
+func CertWinPolicy(authInfo, caKeys []byte) (*pathpolicy.Policy, error) {
+	cert, err := VerifyCert(authInfo, caKeys)
+	if err != nil {
+		return nil, err
+	}
+	return policyFromCert(cert, WinPathsExtension)
 }
 
 // VerifyCert finds the certificate in authInfo (SSH_USER_AUTH content) and
@@ -89,9 +103,12 @@ func VerifyCert(authInfo, caKeys []byte) (*ssh.Certificate, error) {
 	return cert, nil
 }
 
-func policyFromCert(cert *ssh.Certificate) (*pathpolicy.Policy, error) {
-	js, ok := cert.Permissions.Extensions[PathsExtension]
+func policyFromCert(cert *ssh.Certificate, ext string) (*pathpolicy.Policy, error) {
+	js, ok := cert.Permissions.Extensions[ext]
 	if !ok {
+		if ext == WinPathsExtension {
+			return nil, errors.New("certificate carries no Windows path policy")
+		}
 		return nil, errors.New("certificate carries no path policy")
 	}
 	var p pathpolicy.Policy

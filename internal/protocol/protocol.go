@@ -100,6 +100,10 @@ type Request struct {
 	Args json.RawMessage `json:"args,omitempty"`
 }
 
+// WindowsAgentTools are the tools the Windows check-in agent runs itself
+// (Win32 calls only). Every other Windows tool stays on the SSM documents.
+var WindowsAgentTools = []string{ToolHostOverview, ToolPS, ToolListDir, ToolReadFile, ToolTailFile}
+
 // PSArgs for ToolPS.
 type PSArgs struct {
 	Limit int `json:"limit,omitempty"`
