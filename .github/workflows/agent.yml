@@ -1,0 +1,82 @@
+name: Check-in agent
+
+# Installs the check-in agent with the real scripts and the real systemd
+# unit on a runner (bootstrap with SSHD=0: no sshd changes), then plays a
+# hostile server against it (testbed/agentprobe): ordinary calls work,
+# forged, replayed, expired, wrong-host and unknown-tool tasks never run,
+# signed but out-of-floor tasks are refused, the unit's confinement holds
+# (bind refused, no capabilities, no listener), both kill switches stop it
+# for good, and uninstall leaves nothing behind.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, 'feat/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    name: Agent under its systemd unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Build
+        run: |
+          for c in ssh-mcp-helper ssh-mcp-agent; do CGO_ENABLED=0 go build -trimpath -o /tmp/$c ./cmd/$c; done
+          go build -o /tmp/agentprobe ./testbed/agentprobe
+          /tmp/agentprobe init -dir /tmp/ap -host ci-host
+      - name: Bootstrap (SSHD=0, ROOT_REPORT=1) and install the agent
+        run: |
+          sudo CA_PUBKEY="$(cat /tmp/ap/ssh-ca.pub)" HELPER_SRC=/tmp/ssh-mcp-helper \
+               HELPER_SHA256="$(sha256sum /tmp/ssh-mcp-helper | cut -d' ' -f1)" \
+               SSHD=0 ROOT_REPORT=1 bash deploy/bootstrap-target.sh
+          if sudo test -e /etc/ssh/sshd_config.d/50-ssh-mcp.conf; then echo "::error::SSHD=0 still wrote the sshd drop-in"; exit 1; fi
+          sudo AGENT_SRC=/tmp/ssh-mcp-agent AGENT_SHA256="$(sha256sum /tmp/ssh-mcp-agent | cut -d' ' -f1)" \
+               SERVER_URL=https://127.0.0.1:18445 SERVER_CA_FILE=/tmp/ap/agent-ca.pem HOST_ID=ci-host \
+               JOIN_TOKEN="$(cat /tmp/ap/join-token)" IDENTITY=none SKIP_START=1 bash deploy/install-agent.sh
+          sudo stat -c '%U %a %n' /etc/ssh-mcp/agent.json /var/lib/ssh-mcp-agent /var/lib/ssh-mcp-agent/join-token
+          systemd-analyze security ssh-mcp-agent.service --no-pager | tail -1
+      - name: Hostile server against the real agent
+        run: |
+          /tmp/agentprobe run -dir /tmp/ap -host ci-host -expect-sandbox -finish stop > /tmp/probe.out 2>&1 &
+          probe=$!
+          for _ in $(seq 1 20); do ss -tlnH | grep -q ':18445 ' && break; sleep 0.5; done
+          sudo systemctl daemon-reload
+          sudo systemctl start ssh-mcp-agent.service
+          sleep 5
+          pid=$(systemctl show -p MainPID --value ssh-mcp-agent.service)
+          [ "$pid" -gt 0 ] || { echo "::error::agent not running"; sudo journalctl -u ssh-mcp-agent --no-pager | tail -30; exit 1; }
+          echo "agent pid $pid, user $(ps -o user= -p "$pid")"
+          [ "$(ps -o user= -p "$pid")" = agent-ro ] || { echo "::error::agent not running as agent-ro"; exit 1; }
+          if sudo ss -tulnpH | grep -q "pid=$pid,"; then echo "::error::the agent has a listening socket"; sudo ss -tulnp; exit 1; fi
+          rc=0; wait $probe || rc=$?
+          cat /tmp/probe.out
+          sudo journalctl -u ssh-mcp-agent --no-pager | tail -20
+          exit $rc
+      - name: Server kill switch keeps it down (exit 3, no restart)
+        run: |
+          sleep 20
+          systemctl show ssh-mcp-agent.service -p ActiveState -p ExecMainStatus -p NRestarts
+          [ "$(systemctl show -p ExecMainStatus --value ssh-mcp-agent.service)" = 3 ] || { echo "::error::exit status is not 3"; exit 1; }
+          if systemctl is-active --quiet ssh-mcp-agent.service; then echo "::error::agent restarted after the server stopped it"; exit 1; fi
+      - name: Local kill switch
+        run: |
+          sudo touch /etc/ssh-mcp/agent.disabled
+          sudo systemctl start ssh-mcp-agent.service || true
+          sleep 2
+          if systemctl is-active --quiet ssh-mcp-agent.service; then echo "::error::agent started despite the disable file"; exit 1; fi
+          [ "$(systemctl show -p ConditionResult --value ssh-mcp-agent.service)" = no ] || { echo "::error::condition not applied"; exit 1; }
+      - name: Uninstall leaves nothing behind
+        run: |
+          sudo bash deploy/uninstall-agent.sh
+          for p in /usr/local/libexec/ssh-mcp-agent /etc/ssh-mcp/agent.json /var/lib/ssh-mcp-agent /etc/systemd/system/ssh-mcp-agent.service; do
+            if sudo test -e "$p"; then echo "::error::$p left behind"; exit 1; fi
+          done
+          if systemctl list-unit-files | grep -q ssh-mcp-agent; then echo "::error::unit still known"; exit 1; fi

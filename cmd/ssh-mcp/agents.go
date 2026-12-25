@@ -216,12 +216,12 @@ func startAgents(ctx context.Context, cfg *config.Config, hub *agenthub.Hub, log
 		}
 		hub.Identity = v.Verify
 	}
-	if cfg.Evidence.S3 != nil {
-		s3, err := cfg.Evidence.S3.Native()
+	if a.EvidenceS3 != nil {
+		s3, err := a.EvidenceS3.Native()
 		if err != nil {
 			return nil, err
 		}
-		hub.S3, hub.Prefix = s3, cfg.Evidence.S3.Prefix
+		hub.S3, hub.Prefix = s3, a.EvidenceS3.Prefix
 	}
 	// The listener's certificate comes from the agent CA, renewed in
 	// memory a week before it ends.

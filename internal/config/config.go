@@ -118,6 +118,10 @@ type Agents struct {
 	EC2Accounts      []string `yaml:"ec2_accounts"`
 	// HeartbeatMinutes asks agents to check in this often (default 5).
 	HeartbeatMinutes int `yaml:"heartbeat_minutes"`
+	// EvidenceS3 is the bucket agents upload evidence to (presigned
+	// parts), default evidence.s3. Use the same bucket in production; the
+	// test bed keeps a directory sink for the SSH route.
+	EvidenceS3 *evidence.S3 `yaml:"evidence_s3"`
 	// SilentAfterMinutes raises an alert when an enrolled agent has not
 	// been seen for this long (default 15; 0 keeps the default, -1 off).
 	SilentAfterMinutes int `yaml:"silent_after_minutes"`
@@ -189,12 +193,23 @@ func Load(path string) (*Config, error) {
 	if len(c.Sandbox.Prefixes) == 0 {
 		c.Sandbox.Prefixes = []string{"/var/log/", "/etc/"}
 	}
+	if c.Evidence.S3 != nil {
+		abs(&c.Evidence.S3.CAFile)
+	}
 	if err := c.Routing.Validate(); err != nil {
 		return nil, err
 	}
 	if a := c.Agents; a != nil {
 		for _, p := range []*string{&a.CAKey, &a.CACert, &a.TaskKey, &a.EC2IdentityCerts} {
 			abs(p)
+		}
+		if a.EvidenceS3 == nil {
+			a.EvidenceS3 = c.Evidence.S3
+		} else {
+			abs(&a.EvidenceS3.CAFile)
+			if _, err := evidence.New(evidence.Config{S3: a.EvidenceS3}); err != nil {
+				return nil, fmt.Errorf("agents.evidence_s3: %w", err)
+			}
 		}
 		switch {
 		case a.Listen == "":

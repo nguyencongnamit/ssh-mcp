@@ -218,8 +218,8 @@ func (a *Agent) heartbeat(ctx context.Context) (*agentproto.HeartbeatReply, erro
 	ov, ports := a.Exec.Inventory(ctx)
 	_, rerr := os.Stat(a.Cfg.RootSocket)
 	return a.Client.Heartbeat(ctx, agentproto.Heartbeat{
-		RootHelper: rerr == nil,
-		Version:    Version, PolicyHash: PolicyHash(a.ConfigRaw, floor),
+		RootHelper: rerr == nil, Sandbox: SandboxReport(),
+		Version: Version, PolicyHash: PolicyHash(a.ConfigRaw, floor),
 		Overview: ov, Ports: ports, Journal: a.Journal != nil,
 		Incident: a.Cfg.IncidentMode, Memory: a.Cfg.MemoryCapture,
 	})

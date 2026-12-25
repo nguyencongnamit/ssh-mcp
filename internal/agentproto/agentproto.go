@@ -299,7 +299,9 @@ type Heartbeat struct {
 	Incident   bool   `json:"incident"`
 	Memory     bool   `json:"memory"`
 	// RootHelper reports that the root-report helper's socket exists.
-	RootHelper  bool   `json:"root_helper"`
+	RootHelper bool `json:"root_helper"`
+	// Sandbox is the agent's own report of what confines it.
+	Sandbox     string `json:"sandbox,omitempty"`
 	ConfigError string `json:"config_error,omitempty"`
 }
 
