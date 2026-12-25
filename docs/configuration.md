@@ -126,6 +126,13 @@ paths at once and sandbox mirrors are remounted. Certificates already issued
 keep the old paths until they expire (5 minutes for live calls). Other
 settings in `ssh-mcp.yaml` need a restart.
 
+### Incident mode
+
+`incident_mode:` entries (name, ticket, `ids` or `hosts`, a required
+`until` at most 30 days ahead, `memory_capture`) turn on the incident
+tools for a host until they expire. They take effect on reload. See
+[deployment.md](deployment.md#incident-mode).
+
 The effective `paths` policy is signed into every certificate and enforced on
 the host, intersected with the host's own `/etc/ssh-mcp/helper-policy.json`
 floor. The server can narrow what a host exposes, never widen it.

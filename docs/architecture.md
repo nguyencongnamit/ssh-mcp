@@ -17,8 +17,36 @@ users.
 |---|---|---|---|
 | **Live** | `host_overview`, `ps`, `listening_ports`, `journal`, `systemctl_status`, `failed_units`, `read_file`, `tail_file`, `list_dir` | on the target, as `agent-ro` | `ssh-mcp-helper`: fixed `execve` per tool, no shell |
 | **Sandbox** | `sandbox_exec` (free-form `grep`, `awk`, `find`, `jq`) | on the server, inside bubblewrap | read-only sshfs mirror served by `ssh-mcp-helper --sftp` as `agent-sftp` |
+| **Root report** (opt-in) | `net_connections`, `proc_detail`, `persistence`, `incident_snapshot`, `memory_capture` | on the target: `agent-ro`'s helper relays one typed request to the root helper over a unix socket | `ssh-mcp-helper --root-report`: systemd unit, seccomp, capability drop, signed grant |
 
 No tool sends a raw command string to a target.
+
+### Root report path
+
+```mermaid
+sequenceDiagram
+  participant A as agent
+  participant S as ssh-mcp server
+  participant H as helper (agent-ro)
+  participant R as root helper
+  participant E as evidence sink
+  A->>S: incident_snapshot(host, reason)
+  S->>S: policy + incident_mode + sink check, audit allow
+  S->>H: SSH, certificate with incident grant
+  H->>R: /run/ssh-mcp/root.sock: {tool, args, certificate}
+  R->>R: SO_PEERCRED, verify cert + grant, fork child, seccomp, read, drop caps
+  R-->>H: status, then frames + SHA-256 trailer
+  H-->>S: relayed unchanged
+  S->>E: create-only object + .sha256
+  S->>S: audit evidence (URI, hash), alert
+  S-->>A: SUMMARY.txt (fenced) + server note (URI, hash)
+```
+
+Small reports (`net_connections`, `proc_detail`, `persistence`) come back
+as text through the normal output pipeline. Archives and memory images go
+only to the evidence sink. On Windows, `incident_snapshot` is the fixed
+SSM document `ssh-mcp-win-snapshot`, whose output the SSM Agent writes to
+the S3 sink.
 
 ## Life of a call
 
@@ -56,7 +84,9 @@ No tool sends a raw command string to a target.
 | `internal/transport`, `internal/live` | SSM and direct transports, SSH client |
 | `internal/sandbox` | bubblewrap runner, mirror manager, cgroup v2 limits |
 | `internal/redact` | secret patterns + entropy pass |
-| `internal/store` | audit chain, kill switch, bot tokens, queries |
+| `internal/rootreport` | root helper: socket server, seccomp, capabilities, the five reports |
+| `internal/evidence` | evidence sinks (directory, S3), framed stream receive and hashing |
+| `internal/store` | audit chain, kill switch, bot tokens, memory capture approvals, queries |
 | `internal/authn`, `internal/identity` | OIDC and token auth, identity keys |
 | `internal/console` | server-rendered admin UI |
 

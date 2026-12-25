@@ -10,6 +10,7 @@ Direction, not promises. Each release has a gate it must pass.
 | v0.3.0 | Containers and signals | ✓ `docker_ps` / `docker_logs` via read-only Docker proxy · ✓ opt-in alerts (Slack and Teams) | ✓ proxy attack tests |
 | v0.4.0 | Beyond AWS | ✓ SSH jump-host transport · ✓ generic OIDC (Okta, Google, Keycloak, Auth0) · Helm chart · Tailscale SSH, GCP IAP, Azure Bastion | live sign-in with each provider |
 | v0.5.0 | Enterprise | ✓ KMS-backed CA · ✓ policy hot reload · console SSO · OpenTelemetry | |
+| v0.6.0 | Incident response | ✓ root helper with `net_connections`, `proc_detail`, `persistence` · ✓ incident mode with `incident_snapshot` (Linux and Windows) to a write-only evidence sink · ✓ `memory_capture` with a two-person rule · ✓ evidence mirror paths · `kube_read` for EKS ([design](docs/design/kube-read.md)) · console approvals per person (SSO) | one incident drill on real staging hosts per OS, evidence verified from the bucket |
 | v1.0.0 | Stable | frozen config and certificate format, third-party security audit | audit published |
 
 Have a use case that is not here? Open a
