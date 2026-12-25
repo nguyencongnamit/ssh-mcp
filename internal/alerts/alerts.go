@@ -184,6 +184,30 @@ func (w *Watcher) Evaluate(r store.Record) []Alert {
 		}
 		out = append(out, a)
 	}
+	// Every step of an evidence call alerts, once per record (no cooldown):
+	// who started it on which host and why, refusals, and where the
+	// evidence went.
+	if r.Tool == "incident_snapshot" || r.Tool == "memory_capture" || r.Tool == "approve_capture" || r.Tool == "reject_capture" {
+		title := map[string]string{
+			"allow":    "Evidence collection started: %s on %s",
+			"deny":     "Evidence collection refused: %s on %s",
+			"evidence": "Evidence stored: %s on %s",
+			"error":    "Evidence collection failed: %s on %s",
+			"result":   "Evidence collection finished: %s on %s",
+			"admin":    "Console: %s for %s",
+		}[r.Decision]
+		if title != "" && r.Decision != "result" {
+			detail := r.Reason
+			if r.Decision == "allow" || r.Decision == "admin" {
+				detail = r.Args
+			}
+			emit(Alert{Rule: "incident", Identity: r.Identity, Host: r.Host, Tool: r.Tool,
+				Title: fmt.Sprintf(title, r.Tool, r.Host), Detail: detail}, fmt.Sprintf("incident|%d", r.ID))
+		}
+		if r.Decision != "deny" {
+			return out
+		}
+	}
 	switch {
 	case r.Decision == "deny":
 		ts := append(w.denies[r.Identity], now)

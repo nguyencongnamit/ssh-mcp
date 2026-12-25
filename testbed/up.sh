@@ -9,6 +9,14 @@ echo "==> building linux/$ARCH binaries"
 
 rm -rf server/etc state && mkdir -p server/etc state
 cp etc-template/* server/etc/
+# Incident mode for the runtime evidence tests: on for web-1 until tomorrow,
+# expired for web-2 (until is required and at most 30 days ahead).
+UNTIL=$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)
+cat >> server/etc/policy.yaml <<POLICY
+incident_mode:
+  - { name: e2e-web-1, ticket: INC-0001, ids: [web-1], until: "$UNTIL", memory_capture: true }
+  - { name: e2e-expired, ids: [web-2], until: "2026-01-01T00:00:00Z" }
+POLICY
 cp ../deploy/bootstrap-target.sh ../deploy/ssh-mcp-root-report.socket ../deploy/ssh-mcp-root-report.service target/
 go run ../cmd/ssh-mcp audit keygen -out server/etc/audit.key
 CONSOLE_PW=$(openssl rand -base64 18)

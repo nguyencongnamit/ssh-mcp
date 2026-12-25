@@ -93,7 +93,7 @@ func New(caKeys []byte) *Reporter {
 		Root: "/", Proc: "/proc", CAKeys: caKeys,
 		Deny:    pathpolicy.Policy{Deny: pathpolicy.Default().Deny},
 		BinDirs: helper.TrustedBinDirs, CheckBinOwner: true,
-		DropCaps: DropAllCaps, MaxMemoryBytes: 256 << 30, Now: time.Now,
+		DropCaps: DropAllCaps, MaxMemoryBytes: protocol.MaxMemoryBytes, Now: time.Now,
 	}
 }
 

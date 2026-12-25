@@ -5,6 +5,7 @@ package e2e
 import (
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -63,6 +64,78 @@ func TestMCPPersistence(t *testing.T) {
 	}, []string{strings.TrimSpace(body), "$6$"})
 }
 
+func inServer(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	full := append([]string{"compose", "-f", filepath.Join(bedDir(t), "docker-compose.yml"), "exec", "-T", "-u", "root", "server"}, args...)
+	b, err := exec.Command("docker", full...).CombinedOutput()
+	return string(b), err
+}
+
+var objectRe = regexp.MustCompile(`object: file://(\S+)\nsha256: ([0-9a-f]{64})`)
+
+// incident_snapshot finds all five pieces of the planted intrusion
+// (implant.sh) and stores an archive whose hash matches what it reported.
+func TestMCPIncidentSnapshot(t *testing.T) {
+	fp, err := inTarget(t, "root", "ssh-keygen", "-lf", "/home/svc-backup/.ssh/authorized_keys")
+	if err != nil {
+		t.Fatal(fp, err)
+	}
+	cs := session(t, "ops-bot")
+	out, isErr := call(t, cs, "incident_snapshot", map[string]any{"host": "web-1", "reason": "INC-0001 e2e planted implant", "hours": 2})
+	expect(t, "incident_snapshot", out, false, isErr, []string{
+		"runs a DELETED binary: /var/tmp/.kworkerd (deleted)", // 1. process from a deleted binary
+		"-> 10.247.71.10:4444 by ",                            // 2. outbound connection to the test bed listener
+		"user crontab /var/spool/cron",                        // 3. user crontab
+		"svc-backup has 1 authorized key(s)",                  // 4. authorized_keys entry
+		"/etc/ld.so.preload loads",                            // 5. ld.so.preload line
+		"reason: INC-0001 e2e planted implant", "state:  complete", "<untrusted-output",
+	}, []string{"testbed-not-a-secret"})
+
+	m := objectRe.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no object in:\n%s", out)
+	}
+	got, err := inServer(t, "sha256sum", m[1])
+	if err != nil || strings.Fields(got)[0] != m[2] {
+		t.Fatalf("stored archive hash %q, reported %s (%v)", got, m[2], err)
+	}
+	side, _ := inServer(t, "cat", m[1]+".sha256")
+	if !strings.HasPrefix(side, m[2]+"  ") {
+		t.Fatalf("sidecar %q", side)
+	}
+	// The key is in the archive as a fingerprint, the token nowhere.
+	listing, err := inServer(t, "tar", "-xzOf", m[1], "persistence.txt")
+	if err != nil || !strings.Contains(listing, strings.Fields(fp)[1]) {
+		t.Fatalf("fingerprint not in persistence.txt (%v)", err)
+	}
+	all, _ := inServer(t, "tar", "-xzOf", m[1])
+	if strings.Contains(all, "testbed-not-a-secret") || strings.Contains(all, "$6$") {
+		t.Fatal("secret in the archive")
+	}
+}
+
+func TestMCPIncidentSnapshotRefusals(t *testing.T) {
+	cs := session(t, "ops-bot")
+	for _, c := range []struct {
+		host   string
+		reason any
+		want   string
+	}{
+		{"web-2", "INC-0001 expired entry", "expired at 2026-01-01T00:00:00Z"},
+		{"web-1", nil, "reason"},
+		{"web-1", "x;id", "reason"},
+	} {
+		args := map[string]any{"host": c.host}
+		if c.reason != nil {
+			args["reason"] = c.reason
+		}
+		out, isErr := call(t, cs, "incident_snapshot", args)
+		expect(t, "incident_snapshot "+c.host, out, true, isErr, []string{c.want}, nil)
+	}
+	out, isErr := call(t, session(t, "log-bot"), "incident_snapshot", map[string]any{"host": "web-1", "reason": "INC-0001 not mine"})
+	expect(t, "incident_snapshot as log-bot", out, true, isErr, []string{"refused"}, nil)
+}
+
 // Only agent-ro may open the root helper's socket.
 func TestRootSocketPermissions(t *testing.T) {
 	out, err := inTarget(t, "root", "stat", "-c", "%a %U %G", "/run/ssh-mcp/root.sock")
@@ -74,7 +147,7 @@ func TestRootSocketPermissions(t *testing.T) {
 		t.Fatalf("agent-sftp is in agent-ro's group: %s", out)
 	}
 	// The helper process keeps only the capabilities it needs.
-	out, err = inTarget(t, "root", "sh", "-c", `for p in /proc/[0-9]*; do if grep -q -- '--root-report' $p/cmdline 2>/dev/null; then grep -E '^Cap(Eff|Bnd)|^NoNewPrivs|^Seccomp:' $p/status; break; fi; done`)
+	out, err = inTarget(t, "root", "sh", "-c", `p=$(pgrep -o -f '^/usr/local/libexec/ssh-mcp-helper --root-report ') && grep -E '^Cap(Eff|Bnd)|^NoNewPrivs|^Seccomp:' /proc/$p/status`)
 	if err != nil {
 		t.Fatal(err)
 	}

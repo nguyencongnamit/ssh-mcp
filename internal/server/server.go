@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
+	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/identity"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/live"
@@ -48,7 +49,7 @@ var KnownTools = []string{
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
-	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence,
+	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence, protocol.ToolIncidentSnapshot,
 }
 
 // linuxRootHint tells a caller what to use on Windows instead of a Linux
@@ -106,6 +107,10 @@ type Server struct {
 	Redactor *redact.Redactor
 	Log      *slog.Logger
 	Version  string
+	// Evidence stores incident evidence; nil refuses the evidence tools.
+	Evidence evidence.Sink
+	// Now is the clock for incident mode (tests); nil means time.Now.
+	Now func() time.Time
 }
 
 // MCPServer builds the MCP server with all tools registered.
@@ -157,6 +162,13 @@ func (s *Server) MCPServer() *mcp.Server {
 			"at jobs, systemd units and timers changed in the last N days (and units enabled then), authorized_keys as " +
 			"SHA-256 fingerprints (never key bodies), /etc/ld.so.preload, sudoers.d listing, uid-0 accounts, and shell, " +
 			"loader and PAM start-up files changed in the window. Starts with a 'look first' list."}, liveTool[PersistenceArgs](s, protocol.ToolPersistence))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolIncidentSnapshot, Annotations: ro,
+		Description: "Incident response, only on hosts in incident mode (policy incident_mode, with an expiry): collect " +
+			"runtime evidence into the server's evidence bucket - on Linux every process (proc_detail for each), " +
+			"net_connections, persistence, kernel modules, firewall rules, logins and files changed in the last N hours; " +
+			"on Windows every read-only Windows tool plus changed files. Returns a summary, the object URI and its " +
+			"SHA-256; the archive never passes through you. reason (ticket ID and why) is required and audited; every " +
+			"call alerts."}, s.incidentSnapshot)
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Linux hosts: run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +

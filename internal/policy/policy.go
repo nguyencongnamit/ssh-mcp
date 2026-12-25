@@ -8,6 +8,7 @@ package policy
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,8 +67,80 @@ type Policy struct {
 	// WindowsPaths applies to Windows hosts, in "/c/dir/file" form
 	// (lower case). Defaults to pathpolicy.DefaultWindows().
 	WindowsPaths pathpolicy.Policy `yaml:"windows_paths"`
+	// IncidentMode turns on the evidence tools (incident_snapshot and,
+	// when MemoryCapture is set, memory_capture) for some hosts until a
+	// fixed time. Without an entry for a host they are refused.
+	IncidentMode []IncidentMode `yaml:"incident_mode"`
 
 	limiter *limiter
+}
+
+// MaxIncidentWindow bounds how far ahead an incident_mode entry may end:
+// incident mode is for an incident, not a standing setting.
+const MaxIncidentWindow = 30 * 24 * time.Hour
+
+// IncidentMode is one incident_mode entry.
+type IncidentMode struct {
+	Name string `yaml:"name"`
+	// Ticket is the incident or ticket ID, shown in alerts and audit.
+	Ticket string `yaml:"ticket"`
+	// IDs selects hosts by inventory ID; Hosts by tags (or all). Set one.
+	IDs   []string `yaml:"ids,omitempty"`
+	Hosts Hosts    `yaml:"hosts,omitempty"`
+	// Until is required: an RFC 3339 time at most 30 days after loading.
+	Until time.Time `yaml:"until"`
+	// MemoryCapture also allows memory_capture, which still needs a second
+	// person's approval in the console for every capture.
+	MemoryCapture bool `yaml:"memory_capture,omitempty"`
+}
+
+func (m IncidentMode) matches(h inventory.Host) bool {
+	for _, id := range m.IDs {
+		if id == h.ID {
+			return true
+		}
+	}
+	return len(m.IDs) == 0 && m.Hosts.matches(h)
+}
+
+// Incident is the outcome of an incident mode check.
+type Incident struct {
+	On     bool
+	Entry  string
+	Ticket string
+	Until  time.Time
+	Reason string // why it is off
+}
+
+// IncidentFor reports whether tool may run on host at now under incident
+// mode. Of several matching entries the latest-ending one wins.
+func (p *Policy) IncidentFor(host inventory.Host, tool string, now time.Time) Incident {
+	var best *IncidentMode
+	expired := time.Time{}
+	for i := range p.IncidentMode {
+		m := &p.IncidentMode[i]
+		if !m.matches(host) || (tool == "memory_capture" && !m.MemoryCapture) {
+			continue
+		}
+		if !now.Before(m.Until) {
+			if m.Until.After(expired) {
+				expired = m.Until
+			}
+			continue
+		}
+		if best == nil || m.Until.After(best.Until) {
+			best = m
+		}
+	}
+	switch {
+	case best != nil:
+		return Incident{On: true, Entry: best.Name, Ticket: best.Ticket, Until: best.Until}
+	case !expired.IsZero():
+		return Incident{Reason: "incident mode for this host expired at " + expired.UTC().Format(time.RFC3339)}
+	case tool == "memory_capture":
+		return Incident{Reason: "memory_capture needs an incident_mode entry with memory_capture: true for this host"}
+	}
+	return Incident{Reason: tool + " needs incident mode: no incident_mode entry in the policy covers this host"}
 }
 
 // DefaultRate applies when a matching rule has no rate.
@@ -164,8 +237,39 @@ func Parse(b []byte, knownTools []string) (*Policy, error) {
 		}
 	}
 	p.WindowsPaths.Deny = append(p.WindowsPaths.Deny, pathpolicy.DefaultWindows().Deny...)
+	if err := checkIncidentMode(p.IncidentMode, time.Now()); err != nil {
+		return nil, err
+	}
 	p.limiter = newLimiter()
 	return &p, nil
+}
+
+var ticketRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:#/-]{0,63}$`)
+
+func checkIncidentMode(ms []IncidentMode, now time.Time) error {
+	for i, m := range ms {
+		label := m.Name
+		if label == "" {
+			return fmt.Errorf("policy incident_mode[%d]: name is required", i)
+		}
+		if m.Ticket != "" && !ticketRe.MatchString(m.Ticket) {
+			return fmt.Errorf("policy incident_mode %s: ticket %q is not accepted", label, m.Ticket)
+		}
+		sel := m.Hosts.All || len(m.Hosts.Tags) > 0
+		if (len(m.IDs) > 0) == sel {
+			return fmt.Errorf("policy incident_mode %s: set exactly one of ids or hosts", label)
+		}
+		if m.Hosts.All && len(m.Hosts.Tags) > 0 {
+			return fmt.Errorf("policy incident_mode %s: hosts cannot set both all and tags", label)
+		}
+		if m.Until.IsZero() {
+			return fmt.Errorf("policy incident_mode %s: until is required (RFC 3339, e.g. 2026-12-26T18:00:00Z)", label)
+		}
+		if m.Until.After(now.Add(MaxIncidentWindow)) {
+			return fmt.Errorf("policy incident_mode %s: until is more than 30 days ahead", label)
+		}
+	}
+	return nil
 }
 
 func (w Who) matches(id identity.Identity) bool {

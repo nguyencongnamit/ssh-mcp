@@ -181,3 +181,30 @@ func TestNewAndRun(t *testing.T) {
 		}
 	}
 }
+
+func TestIncidentAlerts(t *testing.T) {
+	w, _ := watcher(t)
+	args := `{"host":"web-1","reason":"INC-0042 beacon"}`
+	for i, r := range []store.Record{
+		{Decision: "allow", Args: args},
+		{Decision: "deny", Reason: "incident mode for this host expired at 2026-12-24T00:00:00Z"},
+		{Decision: "evidence", Reason: "s3://example-evidence/x sha256=ab bytes=10 complete"},
+		{Decision: "error", Reason: "call timed out"},
+		{Decision: "allow", Args: args}, // same content again: still alerts
+	} {
+		r.ID, r.Identity, r.Host, r.Tool = int64(10+i), "bot:ir", "web-1", "incident_snapshot"
+		a := w.Evaluate(r)
+		if len(a) != 1 || a[0].Rule != "incident" {
+			t.Fatalf("%s: %+v", r.Decision, a)
+		}
+		if r.Decision == "allow" && !strings.Contains(a[0].Detail, "INC-0042") {
+			t.Errorf("reason missing from the start alert: %+v", a[0])
+		}
+	}
+	if a := w.Evaluate(store.Record{ID: 30, Tool: "incident_snapshot", Decision: "result"}); len(a) != 0 {
+		t.Errorf("result alerted: %+v", a)
+	}
+	if a := w.Evaluate(store.Record{ID: 31, Identity: "console:alice", Tool: "approve_capture", Decision: "admin", Args: "web-1 #7"}); len(a) != 1 || a[0].Rule != "incident" {
+		t.Errorf("approval: %+v", a)
+	}
+}

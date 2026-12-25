@@ -15,5 +15,8 @@ transport:
     key_file: jump_key
     known_hosts: jump_known_hosts
     source_address: 10.247.71.10/32
+# Evidence from incident_snapshot / memory_capture (inside the data volume).
+evidence:
+  dir: /var/lib/ssh-mcp/data/evidence
 sandbox:
   enabled: true

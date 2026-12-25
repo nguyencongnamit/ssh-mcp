@@ -14,6 +14,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/alerts"
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
+	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/transport"
 )
@@ -67,7 +68,10 @@ type Config struct {
 		// Timezone for dates in the UI, e.g. Asia/Ho_Chi_Minh (default: server local).
 		Timezone string `yaml:"timezone"`
 	} `yaml:"console"`
-	Sandbox struct {
+	// Evidence is where incident_snapshot and memory_capture store what
+	// they collect (dir or s3). Without it both tools are refused.
+	Evidence evidence.Config `yaml:"evidence"`
+	Sandbox  struct {
 		Enabled  bool     `yaml:"enabled"`
 		Prefixes []string `yaml:"prefixes"`
 		// TagPrefixes mirrors extra directories only on hosts with a tag,
@@ -98,7 +102,7 @@ func Load(path string) (*Config, error) {
 			*p = filepath.Join(base, *p)
 		}
 	}
-	for _, p := range []*string{&c.Alerts.SlackWebhookFile, &c.Alerts.TeamsWebhookFile, &c.DataDir, &c.AuditKey, &c.CAKey, &c.KnownHosts, &c.Policy, &c.Inventory.Static, &c.TLS.CertFile, &c.TLS.KeyFile} {
+	for _, p := range []*string{&c.Alerts.SlackWebhookFile, &c.Alerts.TeamsWebhookFile, &c.Evidence.Dir, &c.DataDir, &c.AuditKey, &c.CAKey, &c.KnownHosts, &c.Policy, &c.Inventory.Static, &c.TLS.CertFile, &c.TLS.KeyFile} {
 		abs(p)
 	}
 	if c.Listen == "" {

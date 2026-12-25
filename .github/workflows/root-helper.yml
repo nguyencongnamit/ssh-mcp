@@ -70,6 +70,23 @@ jobs:
           # /etc/shadow lines look like name:hash:19000:0:99999:7:::
           if grep -qE ':[0-9]{4,5}:[0-9]*:99999:' /tmp/persist.txt; then echo "::error::shadow content leaked"; exit 1; fi
           grep -q 'symbolic link' /tmp/persist.txt || { echo "::error::planted link not reported"; exit 1; }
+      - name: incident_snapshot needs a grant, then streams a verified archive
+        run: |
+          # Without a grant, with an expired one, and without a reason: refused.
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{"reason":"CI-1 check"}'; then echo "::error::no grant accepted"; exit 1; fi
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{"reason":"CI-1 check"}' -grant -until -1m; then echo "::error::expired grant accepted"; exit 1; fi
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{}' -grant; then echo "::error::missing reason accepted"; exit 1; fi
+          # A deleted binary holding a connection, as in the test bed.
+          cp "$(command -v bash)" /tmp/.ci-implant
+          python3 -m http.server 4444 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1
+          /tmp/.ci-implant -c 'exec 3<>/dev/tcp/127.0.0.1/4444; read -r -t 300 <&3' &
+          sleep 1; rm -f /tmp/.ci-implant
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{"reason":"CI-1 check","hours":1}' -grant -out /tmp/snap.tgz
+          tar -xzOf /tmp/snap.tgz SUMMARY.txt | tee /tmp/summary.txt
+          grep -q 'runs a DELETED binary: /tmp/.ci-implant (deleted)' /tmp/summary.txt || { echo "::error::deleted binary not flagged"; exit 1; }
+          tar -xzOf /tmp/snap.tgz firewall.txt | head -20
+          (cd /tmp && mkdir -p snap && tar -xzf snap.tgz -C snap && cd snap && sha256sum -c MANIFEST.sha256)
       - name: Other users and bad certificates are refused
         run: |
           if sudo -u nobody rootprobe -ca /tmp/probe-ca -tool net_connections; then

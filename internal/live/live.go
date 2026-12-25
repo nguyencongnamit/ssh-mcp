@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -75,31 +76,11 @@ func (c *Client) Exec(ctx context.Context, host inventory.Host, keyID string, re
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	eph, err := c.CA.IssueLive(keyID, transport.SourceAddress(host, transport.Sources{Direct: c.DirectSource, Jump: c.JumpSource}))
+	client, done, err := c.connect(ctx, host, keyID, nil)
 	if err != nil {
-		return nil, fmt.Errorf("issue certificate: %w", err)
+		return nil, err
 	}
-	conn, err := c.Dialer.Dial(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("connect %s: %w", host.ID, err)
-	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	defer conn.Close()
-
-	cfg := &ssh.ClientConfig{
-		User:            User,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(eph.Signer)},
-		HostKeyCallback: c.HostKey,
-		Timeout:         15 * time.Second,
-		ClientVersion:   "SSH-2.0-ssh-mcp",
-	}
-	sc, chans, reqs, err := ssh.NewClientConn(conn, host.ID+":22", cfg)
-	if err != nil {
-		return nil, fmt.Errorf("ssh handshake with %s: %w", host.ID, err)
-	}
-	client := ssh.NewClient(sc, chans, reqs)
-	defer client.Close()
+	defer done()
 
 	sess, err := client.NewSession()
 	if err != nil {
@@ -130,6 +111,81 @@ func (c *Client) Exec(ctx context.Context, host inventory.Host, keyID string, re
 		return res, fmt.Errorf("helper failed (exit %d): %s", res.ExitCode, res.Stderr)
 	}
 	return res, runErr
+}
+
+// connect issues a certificate (with ext merged into its extensions) and
+// opens an SSH connection to host as agent-ro. done closes everything.
+func (c *Client) connect(ctx context.Context, host inventory.Host, keyID string, ext map[string]string) (*ssh.Client, func(), error) {
+	eph, err := c.CA.IssueLiveExt(keyID, transport.SourceAddress(host, transport.Sources{Direct: c.DirectSource, Jump: c.JumpSource}), ext)
+	if err != nil {
+		return nil, nil, fmt.Errorf("issue certificate: %w", err)
+	}
+	conn, err := c.Dialer.Dial(ctx, host)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect %s: %w", host.ID, err)
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	cfg := &ssh.ClientConfig{
+		User:            User,
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(eph.Signer)},
+		HostKeyCallback: c.HostKey,
+		Timeout:         15 * time.Second,
+		ClientVersion:   "SSH-2.0-ssh-mcp",
+	}
+	sc, chans, reqs, err := ssh.NewClientConn(conn, host.ID+":22", cfg)
+	if err != nil {
+		stop()
+		conn.Close()
+		return nil, nil, fmt.Errorf("ssh handshake with %s: %w", host.ID, err)
+	}
+	client := ssh.NewClient(sc, chans, reqs)
+	return client, func() { client.Close(); stop(); conn.Close() }, nil
+}
+
+// ExecStream runs req like Exec, with ext added to the certificate (the
+// incident grant), and copies stdout to w as it arrives, without Exec's
+// output cap: it carries a framed evidence stream, which the caller checks
+// and stores. timeout bounds the whole call.
+func (c *Client) ExecStream(ctx context.Context, host inventory.Host, keyID string, req protocol.Request, ext map[string]string, timeout time.Duration, w io.Writer) error {
+	line, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if len(line) > protocol.MaxRequestBytes || strings.ContainsAny(string(line), "\n\r") {
+		return fmt.Errorf("request not accepted")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client, done, err := c.connect(ctx, host, keyID, ext)
+	if err != nil {
+		return err
+	}
+	defer done()
+	sess, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("open session: %w", err)
+	}
+	defer sess.Close()
+	var stderr capBuf
+	stderr.max = 4096
+	sess.Stdout = w
+	sess.Stderr = &stderr
+	runErr := sess.Run(string(line))
+	if runErr == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("call timed out after %v", timeout)
+	}
+	msg := strings.TrimSpace(stderr.String())
+	var ee *ssh.ExitError
+	if errors.As(runErr, &ee) {
+		if ee.ExitStatus() == 2 {
+			return fmt.Errorf("%w: %s", ErrRefused, msg)
+		}
+		return fmt.Errorf("helper failed (exit %d): %s", ee.ExitStatus(), msg)
+	}
+	return runErr
 }
 
 // capBuf keeps at most max bytes.

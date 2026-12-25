@@ -42,6 +42,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/config"
 	"github.com/nguyencongnamit/ssh-mcp/internal/console"
+	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/identity"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/live"
@@ -452,6 +453,14 @@ func serve(args []string) error {
 	}
 	if winRunner != nil {
 		srv.Windows = winRunner
+	}
+	sink, err := evidence.New(cfg.Evidence)
+	if err != nil {
+		return err
+	}
+	if sink != nil {
+		srv.Evidence = sink
+		log.Info("evidence sink on", "sink", sink.Describe())
 	}
 	if cfg.Sandbox.Enabled {
 		if err := sandbox.CheckPrefixes(cfg.AllSandboxPrefixes(), pol.Paths.Allow); err != nil {

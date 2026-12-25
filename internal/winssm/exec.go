@@ -19,6 +19,8 @@ type Result struct {
 	ExitCode  int
 	Status    string // SSM invocation status, e.g. Success, Failed, TimedOut
 	CommandID string
+	// OutputURI is where the full output went (S3Output documents).
+	OutputURI string
 }
 
 // Runner sends documents with the AWS CLI (already a dependency of the SSM
@@ -35,6 +37,8 @@ var (
 	instanceRe = regexp.MustCompile(`^i-[0-9a-f]{8,17}$`)
 	regionRe   = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 	profileRe  = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+	s3BucketRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	s3PrefixRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9!_.*'()/-]{0,400}$`)
 	commandRe  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
@@ -71,6 +75,9 @@ func (r *Runner) Run(ctx context.Context, h inventory.Host, c *Call, comment str
 	if wait == 0 {
 		wait = 150 * time.Second
 	}
+	if c.Wait > 0 {
+		wait = c.Wait
+	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 
@@ -91,6 +98,12 @@ func (r *Runner) Run(ctx context.Context, h inventory.Host, c *Call, comment str
 		"--parameters", string(pj),
 		"--timeout-seconds", "30", // delivery timeout; the script has its own
 		"--comment", cleanComment(comment),
+	}
+	if c.Doc.S3Output {
+		if !s3BucketRe.MatchString(c.OutputS3Bucket) || !s3PrefixRe.MatchString(c.OutputS3Prefix) || strings.Contains(c.OutputS3Prefix, "..") {
+			return nil, errors.New("this document writes to the evidence bucket, which is not configured")
+		}
+		args = append(args, "--output-s3-bucket-name", c.OutputS3Bucket, "--output-s3-key-prefix", c.OutputS3Prefix)
 	}
 	var sent struct {
 		Command struct {
@@ -132,6 +145,9 @@ func (r *Runner) Run(ctx context.Context, h inventory.Host, c *Call, comment str
 			continue
 		}
 		res := &Result{Output: inv.StandardOutputContent, ExitCode: inv.ResponseCode, Status: inv.Status, CommandID: id}
+		if c.Doc.S3Output {
+			res.OutputURI = fmt.Sprintf("s3://%s/%s/%s/%s/", c.OutputS3Bucket, c.OutputS3Prefix, id, h.ID)
+		}
 		if inv.Status == "Success" {
 			return res, nil
 		}

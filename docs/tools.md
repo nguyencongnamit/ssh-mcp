@@ -88,8 +88,8 @@ Docker proxy:
 |---|---|---|
 | `net_connections` | every TCP/UDP socket: protocol, state, local and remote address, owning PID, process name and user; established first | none |
 | `proc_detail` | one process: executable path, a `deleted` flag and the SHA-256 of the running binary (read through `/proc/<pid>/exe`, so it works after the file was deleted), parent chain to PID 1, user, start time, command line (4 KiB), cwd, root, open file descriptors, its sockets, deleted mapped files, anonymous writable+executable mappings, and environment variable **names** | `pid` |
-
 | `persistence` | a "look first" list, then: uid-0 accounts and accounts with a login shell; `/etc/ld.so.preload`; `/etc/crontab`, `cron.d`, periodic jobs and their changes; every user crontab and at job; systemd units, timers, sockets and paths (system and per-user) changed in the window, and units enabled in the window; every `authorized_keys` line as type, **SHA-256 fingerprint**, comment and options (never the key); `sudoers.d` as a listing (never content); shell, loader (`ld.so.conf.d`), PAM and motd files changed in the window | `days` |
+| `incident_snapshot` | **incident mode only.** Stores one `tar.gz` in the evidence sink and returns its summary, URI and SHA-256. Linux: `processes.jsonl` (every process as `proc_detail` sees it), `net_connections`, `persistence`, kernel modules and taint, mounts, firewall rules (`nft list ruleset`, `iptables -S`, `ip6tables -S`), `who -a`, `last -n 50` and `lastlog`, files changed in the last N hours under a fixed list of trees (metadata only), `SUMMARY.txt` first and `MANIFEST.sha256` last. Windows: see below | `reason` (required), `hours` ≤ 168 (default 24), `days` ≤ 90 |
 
 `persistence` reads a fixed list of places; the only argument is the day
 count. A file counts as changed if its mtime **or** ctime is in the
@@ -99,6 +99,38 @@ link, and no path component may be a symbolic link. So a planted
 `~/.bashrc -> /etc/shadow` is reported as a link and never read with
 root's rights. The built-in deny list (`/etc/shadow`, private keys, …)
 applies to every file it reads.
+
+### Incident mode and `incident_snapshot`
+
+`incident_snapshot` is refused unless the server's policy has an
+`incident_mode` entry for the host that has not expired (see
+[deployment.md](deployment.md#incident-mode)), a policy rule grants the
+tool, and an evidence sink is configured. Every call needs a `reason`
+(ticket ID and why); it is audited and every step alerts (rule `incident`:
+start, refusal, evidence stored, failure).
+
+The server puts an incident grant in the session certificate: tool,
+reason, the incident mode's end and the audit call ID. The root helper
+refuses a snapshot without a grant, with an expired one, or with a reason
+that differs from the request. The archive goes from the host to the
+server as a framed stream with a SHA-256 trailer; the server hashes it
+again while it writes it to the sink, writes `<object>.sha256` next to it,
+and appends an `evidence` audit record with the URI and hash. A stream that
+is cut short or whose hashes differ is kept and marked `INCOMPLETE`. Only
+`SUMMARY.txt` (redacted and fenced) and the server's own note (URI, hash)
+reach the agent.
+
+On Windows the same tool runs the fixed document `ssh-mcp-win-snapshot`:
+`host_overview`, `ps`, `listening_ports`, `autoruns`, `scheduled_tasks`,
+`services`, `local_accounts`, `defender_status`, `iis_overview`, seven
+event-log channels for the last 24 hours, and files changed in the last N
+hours under fixed folders (walked without following reparse points;
+SHA-256 of the first 300). The SSM Agent writes the document's output
+straight to the S3 evidence bucket (`--output-s3-bucket-name`), so a
+Windows snapshot needs an `s3` sink and an instance role allowed to
+`s3:PutObject` there. The output starts with a summary and a SHA-256 per
+section (computed on the host, after host-side redaction); the server
+reads back only that first part.
 
 `proc_detail` opens `/proc/<pid>` once and reads everything through that
 directory descriptor, so a PID reused by another process mid-read cannot

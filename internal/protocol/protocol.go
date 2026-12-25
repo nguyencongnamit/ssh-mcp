@@ -87,6 +87,11 @@ const (
 	DefaultChangedHours    = 24
 	MaxChangedHours        = 168
 	MaxReasonBytes         = 200
+
+	// MaxSnapshotBytes and MaxMemoryBytes cap evidence streams; the server
+	// cuts a longer stream and marks the object incomplete.
+	MaxSnapshotBytes int64 = 1 << 30
+	MaxMemoryBytes   int64 = 256 << 30
 )
 
 // Request is the single JSON line the server sends.
