@@ -72,6 +72,11 @@ func LimitCaps(keep []uintptr) error {
 	return setCaps(keep)
 }
 
+// NarrowCaps sets permitted = effective = keep (only ever fewer), without
+// touching the bounding set: dropping from that needs CAP_SETPCAP, which
+// the unit does not grant. With NoNewPrivileges nothing regains them.
+func NarrowCaps(keep []uintptr) error { return setCaps(keep) }
+
 // DropAllCaps clears permitted, effective and inheritable on all threads.
 // The root helper calls it after it has read what it needs and before it
 // formats or sends anything.

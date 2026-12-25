@@ -49,6 +49,31 @@ func TestMain(m *testing.M) {
 			// binary, independent of the system's coreutils).
 			time.Sleep(30 * time.Second)
 			os.Exit(0)
+		case "--narrow-probe":
+			// As under the unit: no CAP_SETPCAP, memory caps present.
+			start := append(append([]uintptr(nil), CapsReport...), CapsMemory...)
+			if err := setCaps(start); err != nil {
+				if errors.Is(err, errNoAllThreads) {
+					os.Exit(3)
+				}
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			before, _ := EffectiveCaps()
+			var report uint64
+			for _, c := range CapsReport {
+				report |= 1 << c
+			}
+			if err := NarrowCaps(CapsReport); err != nil {
+				fmt.Fprintln(os.Stderr, "narrow:", err)
+				os.Exit(1)
+			}
+			caps, _ := EffectiveCaps()
+			if caps != before&report {
+				fmt.Fprintf(os.Stderr, "caps after narrow: %x, want %x\n", caps, before&report)
+				os.Exit(1)
+			}
+			os.Exit(0)
 		case "--drop-caps-probe":
 			if err := DropAllCaps(); err != nil {
 				if errors.Is(err, errNoAllThreads) {
@@ -421,6 +446,22 @@ func jsonLine(s string) string {
 		}
 	}
 	return ""
+}
+
+func TestNarrowCapsWithoutSetpcap(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	self, _ := os.Executable()
+	out, err := exec.Command(self, "--narrow-probe").CombinedOutput()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &ee) && ee.ExitCode() == 3:
+		t.Skip("cgo build (race detector)")
+	default:
+		t.Fatalf("%v: %s", err, out)
+	}
 }
 
 func TestDropAllCaps(t *testing.T) {

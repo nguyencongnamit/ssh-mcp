@@ -97,7 +97,7 @@ func rootReportConn() error {
 		if tool == protocol.ToolMemoryCapture {
 			return nil
 		}
-		return rootreport.LimitCaps(rootreport.CapsReport)
+		return rootreport.NarrowCaps(rootreport.CapsReport)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
