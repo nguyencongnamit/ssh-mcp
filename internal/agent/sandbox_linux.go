@@ -7,13 +7,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
-
-	"github.com/nguyencongnamit/ssh-mcp/internal/helper"
 )
-
-// ReadRootOwned reads the agent's configuration: root-owned, not writable
-// by anyone else, so the agent (running as agent-ro) cannot widen it.
-func ReadRootOwned(path string) ([]byte, error) { return helper.RootOwnedFile(path, 1<<20) }
 
 // SandboxReport says what confines this process, for the log and the
 // heartbeat: no_new_privs, seccomp mode, effective and bounding

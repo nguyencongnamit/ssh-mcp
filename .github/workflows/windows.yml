@@ -24,8 +24,20 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with: { go-version-file: go.mod, cache: true }
-      - name: Unit tests (winssm)
-        run: go test -count=1 ./internal/winssm/ ./internal/pathpolicy/ ./internal/policy/
+      - name: Unit tests (winssm, Windows agent)
+        run: go test -count=1 ./internal/winssm/ ./internal/pathpolicy/ ./internal/policy/ ./internal/agent/ ./internal/agentproto/
+      - name: Windows agent builds and refuses a configuration it could change
+        shell: powershell
+        run: |
+          go build -trimpath -o "$env:RUNNER_TEMP\ssh-mcp-agent.exe" ./cmd/ssh-mcp-agent
+          & "$env:RUNNER_TEMP\ssh-mcp-agent.exe" catalog
+          if ($LASTEXITCODE -ne 0) { throw "catalog failed" }
+          # A config the runner user owns (not Administrators/SYSTEM) is refused.
+          $cfg = "$env:RUNNER_TEMP\agent.json"
+          '{"server":"https://127.0.0.1:1","server_ca":"C:\\x.pem","host":"win-1"}' | Set-Content -Encoding ascii $cfg
+          & icacls.exe $cfg /setowner "$env:USERNAME" | Out-Null
+          & "$env:RUNNER_TEMP\ssh-mcp-agent.exe" check -config $cfg
+          if ($LASTEXITCODE -eq 0) { throw "a config not owned by Administrators/SYSTEM was accepted" }
       - name: Install IIS (for iis_overview)
         shell: powershell
         run: Install-WindowsFeature -Name Web-Server | Out-Null

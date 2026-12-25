@@ -20,8 +20,8 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/protocol"
 )
 
-// DefaultConfigPath is the root-owned local configuration and floor.
-const DefaultConfigPath = "/etc/ssh-mcp/agent.json"
+// defaults are the platform's fixed paths.
+type defaults struct{ Config, SSHCA, Floor, RootSocket, DisableFile, StateDir string }
 
 // Config is the host's local configuration. It is the host's floor: the
 // server can ask for less, never for more. The file must be root-owned and
@@ -68,21 +68,17 @@ var hostRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
 // Defaults fills in defaults and validates.
 func (c *Config) Defaults() error {
-	if c.SSHCA == "" {
-		c.SSHCA = "/etc/ssh/ssh-mcp-ca.pub"
+	d := platformDefaults
+	set := func(p *string, v string) {
+		if *p == "" {
+			*p = v
+		}
 	}
-	if c.Floor == "" {
-		c.Floor = "/etc/ssh-mcp/helper-policy.json"
-	}
-	if c.RootSocket == "" {
-		c.RootSocket = protocol.DefaultRootSocket
-	}
-	if c.DisableFile == "" {
-		c.DisableFile = "/etc/ssh-mcp/agent.disabled"
-	}
-	if c.StateDir == "" {
-		c.StateDir = "/var/lib/ssh-mcp-agent"
-	}
+	set(&c.SSHCA, d.SSHCA)
+	set(&c.Floor, d.Floor)
+	set(&c.RootSocket, d.RootSocket)
+	set(&c.DisableFile, d.DisableFile)
+	set(&c.StateDir, d.StateDir)
 	if c.HeartbeatMinutes == 0 {
 		c.HeartbeatMinutes = 5
 	}
@@ -119,13 +115,17 @@ func (c *Config) Defaults() error {
 			return errors.New("proxy must be an http(s):// URL")
 		}
 	}
-	for _, p := range []string{c.ServerCA, c.SSHCA, c.Floor, c.RootSocket, c.DisableFile, c.StateDir} {
+	for _, p := range []string{c.ServerCA, c.SSHCA, c.Floor, c.DisableFile, c.StateDir} {
 		if !filepath.IsAbs(p) {
 			return fmt.Errorf("%q must be an absolute path", p)
 		}
 	}
 	return nil
 }
+
+// ReadRootOwned reads the agent's configuration: changeable only by root
+// (Administrators or SYSTEM on Windows), so the agent cannot widen it.
+func ReadRootOwned(path string) ([]byte, error) { return ReadProtectedFile(path, 1<<20) }
 
 // ParseConfig decodes and validates a configuration.
 func ParseConfig(b []byte) (*Config, error) {

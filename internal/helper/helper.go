@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package helper implements ssh-mcp-helper, the only program an ssh-mcp
 // certificate can run on a target host (it is pinned as force-command).
 //

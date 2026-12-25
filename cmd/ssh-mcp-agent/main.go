@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"sort"
 	"syscall"
 	"time"
@@ -78,11 +79,19 @@ func run(args []string) (int, error) {
 		return 1, err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if os.Geteuid() == 0 {
-		return exitNoRestart, errors.New("refusing to run as root: run as the agent-ro user (see deploy/ssh-mcp-agent.service)")
+	if privileged() {
+		return exitNoRestart, errors.New(privilegedHint)
+	}
+	body := func(ctx context.Context) (int, error) { return runAgent(ctx, cfg, raw, log) }
+	if is, code, err := asService(body); is {
+		return code, err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	return body(ctx)
+}
+
+func runAgent(ctx context.Context, cfg *agent.Config, raw []byte, log *slog.Logger) (int, error) {
 	a := &agent.Agent{Cfg: cfg, ConfigRaw: raw, Exec: newExecutor(cfg), Log: log}
 	switch cfg.Identity {
 	case "ec2":
@@ -105,7 +114,7 @@ func run(args []string) (int, error) {
 		}
 		return 1, err
 	}
-	err = a.Run(ctx)
+	err := a.Run(ctx)
 	switch {
 	case err == nil:
 		return 0, nil
@@ -131,6 +140,9 @@ func loadConfig(path string) (*agent.Config, []byte, error) {
 // update applies a parked, signed update offer (root, from the
 // ssh-mcp-agent-update timer).
 func update(path string) (int, error) {
+	if runtime.GOOS == "windows" {
+		return 1, errors.New("self-update is not on the Windows agent yet: install new releases with install-agent.ps1")
+	}
 	if os.Geteuid() != 0 {
 		return 1, errors.New("update runs as root (ssh-mcp-agent-update.service)")
 	}
