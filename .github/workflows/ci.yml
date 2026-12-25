@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # feat/** too, so a pull request stacked on a feature branch gets CI.
+    branches: [main, 'feat/**']
 
 permissions:
   contents: read
@@ -52,6 +53,10 @@ jobs:
           - { target: FuzzParseAndNormalize, pkg: ./internal/protocol }
           - { target: FuzzDefaultPolicy, pkg: ./internal/pathpolicy }
           - { target: FuzzCertPolicy, pkg: ./internal/helper }
+          - { target: FuzzRootRequest, pkg: ./internal/protocol }
+          - { target: FuzzFrameReader, pkg: ./internal/protocol }
+          - { target: FuzzReceive, pkg: ./internal/evidence }
+          - { target: FuzzGlobAllow, pkg: ./internal/pathpolicy }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

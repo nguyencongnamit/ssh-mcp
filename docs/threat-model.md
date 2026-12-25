@@ -5,6 +5,12 @@ write, delete or chmod files, signal or restart processes, open a shell, reach
 the network from the sandbox, read root-only files, or reach a host the policy
 does not grant.
 
+The one exception to "root-only" is deliberate and narrow: on hosts
+bootstrapped with `ROOT_REPORT=1`, a root helper returns fixed reports
+(sockets, one process, persistence places, a snapshot, a memory image)
+that need root to read. It never takes a command, path or pattern, and it
+cannot write to the host either. See [Root helper](#root-helper-runtime-evidence).
+
 **The biggest remaining risk** is secrets leaving through output, not writes.
 Writes are blocked by the operating system; secret leaks are only filtered.
 
@@ -22,6 +28,7 @@ misuse visible.
 | 5 | Transport | AWS IAM + SSM | only `AWS-StartSSHSession`, only tagged hosts, no port 22 | still lands as `agent-ro` |
 | 6 | Policy | ssh-mcp server | who × host × tool, rate limits, deny by default | narrows reach only |
 | 7 | Output pipeline | ssh-mcp server | size cap, redaction, untrusted fence | secrets may reach the LLM |
+| 3r | Root helper (opt-in, `ROOT_REPORT=1`) | systemd unit + seccomp + capability drop + `SO_PEERCRED` | fixed reports only, typed args, CA-signed grant re-checked, no network sockets, read-only file system, child per request | layers 1–2 still hold for every other tool; see below |
 
 ## Threats
 
@@ -40,6 +47,34 @@ misuse visible.
 | Resource exhaustion | fork bomb, huge journal range | cgroup pids/memory, rlimits, timeouts, concurrency cap, arg clamps | low |
 | Audit tampering | edit SQLite rows | append-only triggers, hash chain, optional HMAC key, `audit verify` | low |
 | Insider abuse | engineer reads logs they should not | tag + group scoping, per-person audit, console | low |
+
+## Root helper (runtime evidence)
+
+**New trust boundary.** `agent-ro` → `/run/ssh-mcp/root.sock` → a root
+process. This is the only place ssh-mcp code runs as root on a target.
+
+| Control | Detail |
+|---|---|
+| Reachable only by `agent-ro` | socket 0660 root:agent-ro, and the helper checks the peer uid itself (`SO_PEERCRED`); not reachable over SSH or the network |
+| No command surface | one JSON line: tool name from a fixed list, typed arguments (PID as an integer, day/hour counts, a reason without `;` or newlines); unknown fields refused; fuzzed |
+| Certificate re-check | the request carries the session certificate; the helper verifies it against the CA again, so a local `agent-ro` process without a fresh certificate gets nothing |
+| Incident grant | `incident_snapshot` and `memory_capture` need a signed grant extension (tool, reason, expiry, call ID, and for memory the approver); the policy issues it only while `incident_mode` is active for that host |
+| Privilege | systemd: bounding set `CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_NET_ADMIN CAP_NET_RAW` (plus `CAP_SYS_RAWIO CAP_SYS_ADMIN` only with `MEMORY_CAPTURE=1`), `ProtectSystem=strict`, `NoNewPrivileges`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `MemoryMax`, `TasksMax`. The helper drops memory capabilities for every other tool, and drops all capabilities after reading, before formatting |
+| System calls | per-child seccomp filter (TSYNC): no `ptrace`, `process_vm_*`, mounts, namespaces, modules, kexec, BPF, `perf_event_open`, `io_uring`, keyrings, clock changes, and no file system changes (unlink, rename, mkdir, link, chmod, chown, truncate, xattrs); `socket(AF_INET/INET6/PACKET)` fails |
+| Reads | `O_NOFOLLOW` per path component in users' homes, owner and link-count checks, `/proc/<pid>` opened once and read through its descriptor (PID reuse fails closed), size caps per file, built-in deny list for file contents |
+| Output | env variable names only, `authorized_keys` as fingerprints, `sudoers.d` as a listing; then the usual size cap, redaction and fence |
+| Evidence | archives and memory images stream to the evidence sink with a SHA-256 trailer, never to the agent; the server writes create-only and records the hash in the audit log |
+| Two-person rule | `memory_capture` needs a console approval by someone else, single use, 30 minutes |
+
+| Threat | Control | Residual |
+|---|---|---|
+| Agent asks root to read a secret | no path argument; fixed places; deny list; key fingerprints, env names | **medium**: process command lines and log-like files can hold secrets; redaction filters known formats |
+| Local user on the host talks to the socket | `SO_PEERCRED` + group; certificate re-check; grant required for incident tools | an attacker who is already `agent-ro` with a live certificate gets the same reports as the agent |
+| Bug in the root helper's parsing | typed request, fuzzing, child per request, seccomp, capability drop before formatting, read-only file system | a memory-safety bug would be in Go's runtime; logic bugs stay inside the read-only, no-network child |
+| Attacker-controlled files steer root | `O_NOFOLLOW`, owner/link checks, size caps, no symlink in path components | hard links on the same file system defeat name-based deny rules (link count refused in homes only) |
+| Memory image leaks secrets | never shown to the agent; two-person rule; sink write-only for the server; SSE-KMS optional | anyone who can read the bucket holds the host's memory: restrict and log bucket reads |
+| Evidence tampering | create-only objects, `.sha256` sidecar, hash in the hash-chained audit, Object Lock recommended | a server compromise can write new, misleading objects (not overwrite old ones with Object Lock) |
+| Incident mode left on | `until` required, at most 30 days ahead; expired entries refuse with the expiry time; every call alerts | someone has to notice the alerts |
 
 ## Known limits
 

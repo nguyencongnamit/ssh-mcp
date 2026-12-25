@@ -33,7 +33,39 @@ const (
 	ToolListDir         = "list_dir"
 	ToolDockerPS        = "docker_ps"
 	ToolDockerLogs      = "docker_logs"
+
+	// Runtime evidence. These run in the root helper (ssh-mcp-helper
+	// --root-report), which agent-ro reaches over a unix socket.
+	ToolNetConnections   = "net_connections"
+	ToolProcDetail       = "proc_detail"
+	ToolPersistence      = "persistence"
+	ToolIncidentSnapshot = "incident_snapshot"
+	ToolMemoryCapture    = "memory_capture"
 )
+
+// RootTools are answered by the root helper, not by agent-ro.
+var RootTools = []string{ToolNetConnections, ToolProcDetail, ToolPersistence, ToolIncidentSnapshot, ToolMemoryCapture}
+
+// IsRootTool reports whether tool runs in the root helper.
+func IsRootTool(tool string) bool {
+	for _, t := range RootTools {
+		if t == tool {
+			return true
+		}
+	}
+	return false
+}
+
+// IsStreamTool reports whether tool returns an evidence stream (framed,
+// see WriteFrame) instead of text. Stream tools never return their data to
+// the agent: the server writes it to the evidence sink.
+func IsStreamTool(tool string) bool {
+	return tool == ToolIncidentSnapshot || tool == ToolMemoryCapture
+}
+
+// IsIncidentTool reports whether tool needs incident mode on the host, a
+// reason, and an incident grant in the certificate.
+func IsIncidentTool(tool string) bool { return IsStreamTool(tool) }
 
 // Limits shared by server-side validation and the helper.
 const (
@@ -48,6 +80,18 @@ const (
 	DefaultLines     = 200
 	DefaultPSRows    = 50
 	DefaultSinceSecs = 3600
+
+	MaxPID                 = 4194304 // PID_MAX_LIMIT on 64-bit Linux
+	DefaultPersistenceDays = 14
+	MaxPersistenceDays     = 90
+	DefaultChangedHours    = 24
+	MaxChangedHours        = 168
+	MaxReasonBytes         = 200
+
+	// MaxSnapshotBytes and MaxMemoryBytes cap evidence streams; the server
+	// cuts a longer stream and marks the object incomplete.
+	MaxSnapshotBytes int64 = 1 << 30
+	MaxMemoryBytes   int64 = 256 << 30
 )
 
 // Request is the single JSON line the server sends.
@@ -106,6 +150,37 @@ var containerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 // ValidContainer reports whether s is an acceptable container name or ID.
 func ValidContainer(s string) bool { return containerRe.MatchString(s) }
+
+// ProcArgs for ToolProcDetail.
+type ProcArgs struct {
+	PID int `json:"pid"`
+}
+
+// PersistenceArgs for ToolPersistence.
+type PersistenceArgs struct {
+	Days int `json:"days,omitempty"`
+}
+
+// SnapshotArgs for ToolIncidentSnapshot.
+type SnapshotArgs struct {
+	Reason string `json:"reason"`
+	// Hours bounds the "files changed recently" listing.
+	Hours int `json:"hours,omitempty"`
+	// Days bounds the persistence section.
+	Days int `json:"days,omitempty"`
+}
+
+// MemoryArgs for ToolMemoryCapture.
+type MemoryArgs struct {
+	Reason string `json:"reason"`
+}
+
+// reasonRe is a ticket ID or a short sentence: it lands in the audit log,
+// the certificate and the evidence object's metadata, so it is plain text.
+var reasonRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.,:#/()+=@-]{2,199}$`)
+
+// ValidReason reports whether s is an acceptable reason / ticket ID.
+func ValidReason(s string) bool { return len(s) <= MaxReasonBytes && reasonRe.MatchString(s) }
 
 // DirArgs for ToolListDir.
 type DirArgs struct {
@@ -180,7 +255,7 @@ func clamp(v, def, max int) int {
 // the normalised args value (one of the *Args types, or nil for no-arg tools).
 func Normalize(tool string, raw json.RawMessage) (any, error) {
 	switch tool {
-	case ToolHostOverview, ToolListeningPorts, ToolFailedUnits:
+	case ToolHostOverview, ToolListeningPorts, ToolFailedUnits, ToolNetConnections:
 		var empty struct{}
 		if err := DecodeStrict(raw, &empty); err != nil {
 			return nil, err
@@ -267,6 +342,42 @@ func Normalize(tool string, raw json.RawMessage) (any, error) {
 		}
 		a.Lines = clamp(a.Lines, DefaultLines, MaxJournalLines)
 		a.SinceSeconds = clamp(a.SinceSeconds, DefaultSinceSecs, MaxJournalSince)
+		return &a, nil
+	case ToolProcDetail:
+		var a ProcArgs
+		if err := DecodeStrict(raw, &a); err != nil {
+			return nil, err
+		}
+		if a.PID < 1 || a.PID > MaxPID {
+			return nil, invalid("pid must be 1-%d", MaxPID)
+		}
+		return &a, nil
+	case ToolPersistence:
+		var a PersistenceArgs
+		if err := DecodeStrict(raw, &a); err != nil {
+			return nil, err
+		}
+		a.Days = clamp(a.Days, DefaultPersistenceDays, MaxPersistenceDays)
+		return &a, nil
+	case ToolIncidentSnapshot:
+		var a SnapshotArgs
+		if err := DecodeStrict(raw, &a); err != nil {
+			return nil, err
+		}
+		if !ValidReason(a.Reason) {
+			return nil, invalid("reason is required: a ticket ID or short text (3-200 chars: letters, digits, space and _.,:#/()+=@-)")
+		}
+		a.Hours = clamp(a.Hours, DefaultChangedHours, MaxChangedHours)
+		a.Days = clamp(a.Days, DefaultPersistenceDays, MaxPersistenceDays)
+		return &a, nil
+	case ToolMemoryCapture:
+		var a MemoryArgs
+		if err := DecodeStrict(raw, &a); err != nil {
+			return nil, err
+		}
+		if !ValidReason(a.Reason) {
+			return nil, invalid("reason is required: a ticket ID or short text (3-200 chars: letters, digits, space and _.,:#/()+=@-)")
+		}
 		return &a, nil
 	default:
 		return nil, invalid("unknown tool %q", tool)

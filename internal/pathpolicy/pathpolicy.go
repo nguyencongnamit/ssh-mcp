@@ -90,6 +90,14 @@ func Clean(p string) string {
 // Allowed reports whether the cleaned absolute path p may be read.
 // isDir must be true when p names a directory (used for list_dir, so that
 // the allow prefix itself, e.g. "/var/log", is listable).
+//
+// An allow entry without wildcards is a directory prefix. An entry with
+// wildcards (* ? [) matches path elements one by one, as path.Match does
+// (a wildcard never matches "/"): ending in "/" it allows that tree
+// ("/home/*/public_html/"), otherwise exactly the matching files
+// ("/home/*/.ssh/authorized_keys"). The directories leading to a wildcard
+// entry are listable, and a listing shows only what is allowed, so
+// "/home/x" then shows ".ssh" and nothing else.
 func (pol Policy) Allowed(p string, isDir bool) bool {
 	c := Clean(p)
 	if c == "" {
@@ -99,6 +107,12 @@ func (pol Policy) Allowed(p string, isDir bool) bool {
 		return false
 	}
 	for _, a := range pol.Allow {
+		if hasGlob(a) {
+			if globAllowed(a, c, isDir) {
+				return true
+			}
+			continue
+		}
 		a = strings.TrimSuffix(a, "/")
 		if a == "" { // "/" as an allow prefix
 			return true
@@ -111,6 +125,34 @@ func (pol Policy) Allowed(p string, isDir bool) bool {
 		}
 	}
 	return false
+}
+
+func hasGlob(a string) bool { return strings.ContainsAny(a, "*?[") }
+
+func globAllowed(a, c string, isDir bool) bool {
+	tree := strings.HasSuffix(a, "/")
+	pe := strings.Split(strings.Trim(a, "/"), "/")
+	el := strings.Split(strings.TrimPrefix(c, "/"), "/")
+	if c == "/" {
+		return isDir // the root leads to every entry
+	}
+	n := len(el)
+	if n > len(pe) {
+		n = len(pe)
+	}
+	for i := 0; i < n; i++ {
+		if ok, err := path.Match(pe[i], el[i]); err != nil || !ok {
+			return false
+		}
+	}
+	switch {
+	case len(el) < len(pe):
+		return isDir // a directory on the way to the entry
+	case len(el) == len(pe):
+		return tree == isDir // a tree entry's own directory, or an exact entry's file
+	default:
+		return tree // below a tree entry
+	}
 }
 
 func (pol Policy) denied(c string) bool {

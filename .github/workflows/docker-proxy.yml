@@ -6,7 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # feat/** too, so a pull request stacked on a feature branch gets CI.
+    branches: [main, 'feat/**']
   workflow_dispatch:
 
 permissions:

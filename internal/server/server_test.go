@@ -86,14 +86,16 @@ type harness struct {
 	tok  map[string]string
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessWith(t, testPolicy, nil) }
+
+func newHarnessWith(t *testing.T, pol string, opt func(*Server)) *harness {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	pol, err := policy.Parse([]byte(testPolicy), KnownTools)
+	parsed, err := policy.Parse([]byte(pol), KnownTools)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	srv := &Server{
 		Store:  st,
-		Policy: pol,
+		Policy: parsed,
 		Inventory: &inventory.Static{List: []inventory.Host{
 			{ID: "i-0aaaaaaaaaaaaaaa1", Name: "web-staging", Tags: map[string]string{"env": "staging"}},
 			{ID: "i-0bbbbbbbbbbbbbbb2", Name: "db-prod", Tags: map[string]string{"env": "prod"}},
@@ -115,6 +117,9 @@ func newHarness(t *testing.T) *harness {
 		}},
 		Live: h.live, Windows: h.win, Sandbox: h.sb, Mirrors: fakeMirrors{},
 		Redactor: redact.Default(), Version: "test",
+	}
+	if opt != nil {
+		opt(srv)
 	}
 	authr, err := authn.New(context.Background(), st, nil)
 	if err != nil {

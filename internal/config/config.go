@@ -14,6 +14,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/alerts"
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
+	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/transport"
 )
@@ -67,13 +68,21 @@ type Config struct {
 		// Timezone for dates in the UI, e.g. Asia/Ho_Chi_Minh (default: server local).
 		Timezone string `yaml:"timezone"`
 	} `yaml:"console"`
-	Sandbox struct {
+	// Evidence is where incident_snapshot and memory_capture store what
+	// they collect (dir or s3). Without it both tools are refused.
+	Evidence evidence.Config `yaml:"evidence"`
+	Sandbox  struct {
 		Enabled  bool     `yaml:"enabled"`
 		Prefixes []string `yaml:"prefixes"`
 		// TagPrefixes mirrors extra directories only on hosts with a tag,
 		// e.g. {tag: role, value: forensics, prefixes: [/forensics/]}.
-		TagPrefixes   []sandbox.TagPrefix `yaml:"tag_prefixes"`
-		MaxConcurrent int                 `yaml:"max_concurrent"`
+		TagPrefixes []sandbox.TagPrefix `yaml:"tag_prefixes"`
+		// EvidencePaths turns on extra mirror paths for incident work, each
+		// off unless named: opt, srv, var_www, var_spool_cron, home_ssh
+		// (the .ssh listings and authorized_keys only). Naming one also
+		// adds it to the path policy's allow list.
+		EvidencePaths []string `yaml:"evidence_paths"`
+		MaxConcurrent int      `yaml:"max_concurrent"`
 		// Cgroups: "auto" (use if delegated, warn otherwise), "required", "off".
 		Cgroups string `yaml:"cgroups"`
 	} `yaml:"sandbox"`
@@ -98,7 +107,7 @@ func Load(path string) (*Config, error) {
 			*p = filepath.Join(base, *p)
 		}
 	}
-	for _, p := range []*string{&c.Alerts.SlackWebhookFile, &c.Alerts.TeamsWebhookFile, &c.DataDir, &c.AuditKey, &c.CAKey, &c.KnownHosts, &c.Policy, &c.Inventory.Static, &c.TLS.CertFile, &c.TLS.KeyFile} {
+	for _, p := range []*string{&c.Alerts.SlackWebhookFile, &c.Alerts.TeamsWebhookFile, &c.Evidence.Dir, &c.DataDir, &c.AuditKey, &c.CAKey, &c.KnownHosts, &c.Policy, &c.Inventory.Static, &c.TLS.CertFile, &c.TLS.KeyFile} {
 		abs(p)
 	}
 	if c.Listen == "" {
@@ -122,6 +131,9 @@ func Load(path string) (*Config, error) {
 		if err := c.Transport.Jump.Validate(); err != nil {
 			return nil, err
 		}
+	}
+	if _, _, err := sandbox.ResolveEvidencePaths(c.Sandbox.EvidencePaths); err != nil {
+		return nil, err
 	}
 	if !c.Transport.SSM && !c.Transport.Direct && c.Transport.Jump == nil {
 		c.Transport.SSM = true
@@ -153,9 +165,17 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
+// EvidencePaths returns the mirror prefixes and path policy allow entries of
+// sandbox.evidence_paths.
+func (c *Config) EvidencePaths() (prefixes, allow []string) {
+	prefixes, allow, _ = sandbox.ResolveEvidencePaths(c.Sandbox.EvidencePaths)
+	return prefixes, allow
+}
+
 // AllSandboxPrefixes is every directory the sandbox may mirror on any host.
 func (c *Config) AllSandboxPrefixes() []string {
-	out := append([]string(nil), c.Sandbox.Prefixes...)
+	ep, _ := c.EvidencePaths()
+	out := append(append([]string(nil), c.Sandbox.Prefixes...), ep...)
 	for _, tp := range c.Sandbox.TagPrefixes {
 		out = append(out, tp.Prefixes...)
 	}

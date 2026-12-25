@@ -83,3 +83,23 @@ func TestIdempotent(t *testing.T) {
 		t.Fatalf("not idempotent (n=%d):\n%q\n%q", n, once, twice)
 	}
 }
+
+func TestFingerprintsStay(t *testing.T) {
+	rd := Default()
+	fp := "SHA256:9qRHBHq6Yt5GIKmdPQ/ZLWdbAT4g51pbWjTEeot+KYQ"
+	for _, in := range []string{"line 1: ssh-ed25519 " + fp + " comment=x", fp, "(" + fp + ")"} {
+		if out, n := rd.Redact(in); out != in || n != 0 {
+			t.Errorf("fingerprint masked: %q -> %q", in, out)
+		}
+	}
+	// Not a fingerprint: wrong length, glued prefix, or no prefix.
+	for _, in := range []string{
+		"SHA256:9qRHBHq6Yt5GIKmdPQ/ZLWdbAT4g51pbWjTEeot+KYQx7Pq",
+		"xSHA256:9qRHBHq6Yt5GIKmdPQ/ZLWdbAT4g51pbWjTEeot+KYQ",
+		"9qRHBHq6Yt5GIKmdPQ/ZLWdbAT4g51pbWjTEeot+KYQ",
+	} {
+		if out, _ := rd.Redact(in); !strings.Contains(out, mask) {
+			t.Errorf("token kept: %q", in)
+		}
+	}
+}

@@ -29,8 +29,11 @@ type Reloader struct {
 	CA              PathSetter
 	Mirrors         Resetter // optional
 	SandboxPrefixes []string // checked against the new paths.allow when set
-	Store           *store.Store
-	Log             *slog.Logger
+	// ExtraAllow is added to every loaded policy's paths.allow (the
+	// config's sandbox.evidence_paths).
+	ExtraAllow []string
+	Store      *store.Store
+	Log        *slog.Logger
 }
 
 // Reload applies the policy file. It returns an error, and changes nothing,
@@ -53,6 +56,7 @@ func (r *Reloader) apply(ctx context.Context, b []byte) error {
 	if err != nil {
 		return err
 	}
+	np.Paths.Allow = append(np.Paths.Allow, r.ExtraAllow...)
 	if len(r.SandboxPrefixes) > 0 {
 		if err := sandbox.CheckPrefixes(r.SandboxPrefixes, np.Paths.Allow); err != nil {
 			return err

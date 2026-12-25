@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -101,5 +103,47 @@ func TestSSHFSArgs(t *testing.T) {
 	}
 	if _, err := m.sshfsArgs(inventory.Host{ID: "i-0123456789abcdef0", Transport: "ssm", Region: "us-east-1>/x"}, "/var/log/", "/x"); err == nil {
 		t.Error("unsafe region accepted")
+	}
+}
+
+// An optional (evidence) prefix the host does not serve is skipped, and
+// not retried until the next reset; a required prefix that fails is fatal.
+func TestOptionalPrefixSkipped(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ca")
+	if _, err := ca.GenerateFile(path); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := ca.LoadFile(path)
+	c.Paths = `{"allow":["/opt/","/srv/"]}`
+	calls := filepath.Join(dir, "calls")
+	fake := filepath.Join(dir, "sshfs")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$2\" >> "+calls+"\necho 'No such file or directory' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := &Mirrors{Root: filepath.Join(dir, "m"), StateDir: dir, KnownHosts: filepath.Join(dir, "kh"), CA: c,
+		Prefixes: []string{"/opt/", "/srv/"}, Optional: []string{"/opt/", "/srv/"}, SSHFSBin: fake, DirectSource: "127.0.0.1/32"}
+	defer m.Close()
+	h := inventory.Host{ID: "h1", Transport: "direct", Address: "127.0.0.1:22"}
+	for i := 0; i < 2; i++ {
+		if _, err := m.Ensure(context.Background(), h); err != nil {
+			t.Fatalf("ensure %d: %v", i, err)
+		}
+	}
+	b, _ := os.ReadFile(calls)
+	if n := strings.Count(string(b), "\n"); n != 2 {
+		t.Fatalf("sshfs ran %d times, want 2 (once per optional prefix):\n%s", n, b)
+	}
+	m.Reset()
+	if _, err := m.Ensure(context.Background(), h); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ = os.ReadFile(calls); strings.Count(string(b), "\n") != 4 {
+		t.Fatalf("not retried after reset:\n%s", b)
+	}
+	m.Optional = []string{"/srv/"}
+	m.Reset()
+	if _, err := m.Ensure(context.Background(), h); err == nil || !strings.Contains(err.Error(), "mount h1:/opt/") {
+		t.Fatalf("required prefix failure: %v", err)
 	}
 }

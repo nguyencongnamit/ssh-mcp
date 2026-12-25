@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/authn"
+	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/identity"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/live"
@@ -48,6 +49,15 @@ var KnownTools = []string{
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
+	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence, protocol.ToolIncidentSnapshot, protocol.ToolMemoryCapture,
+}
+
+// linuxRootHint tells a caller what to use on Windows instead of a Linux
+// runtime evidence tool.
+var linuxRootHint = map[string]string{
+	protocol.ToolNetConnections: "use listening_ports (it lists established connections with their process on Windows)",
+	protocol.ToolProcDetail:     "use ps (path, owner, parent and command line on Windows)",
+	protocol.ToolPersistence:    "use autoruns, scheduled_tasks and services",
 }
 
 // Windows-only tools (fixed SSM documents, see internal/winssm).
@@ -97,6 +107,10 @@ type Server struct {
 	Redactor *redact.Redactor
 	Log      *slog.Logger
 	Version  string
+	// Evidence stores incident evidence; nil refuses the evidence tools.
+	Evidence evidence.Sink
+	// Now is the clock for incident mode (tests); nil means time.Now.
+	Now func() time.Time
 }
 
 // MCPServer builds the MCP server with all tools registered.
@@ -136,6 +150,30 @@ func (s *Server) MCPServer() *mcp.Server {
 			"Labels, commands, environment and mounts are never returned."}, liveTool[DockerPSArgs](s, protocol.ToolDockerPS))
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolDockerLogs, Annotations: ro,
 		Description: "Recent logs of one container (stdout and stderr, never follow) on hosts that enable the read-only Docker proxy."}, liveTool[DockerLogsArgs](s, protocol.ToolDockerLogs))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolNetConnections, Annotations: ro,
+		Description: "Linux hosts with the root helper: every TCP/UDP socket (established, listening, other) with local and remote " +
+			"address, state, and the owning PID, process name and user, for every user's processes (read from /proc by the root helper)."}, liveTool[HostArgs](s, protocol.ToolNetConnections))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolProcDetail, Annotations: ro,
+		Description: "Linux hosts with the root helper: one process in depth - executable path and SHA-256 (also for a binary " +
+			"deleted from disk), parent chain to PID 1, user, start time, command line, cwd, open file descriptors, its " +
+			"sockets, deleted mapped files and environment variable NAMES (never values)."}, liveTool[ProcArgs](s, protocol.ToolProcDetail))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolPersistence, Annotations: ro,
+		Description: "Linux hosts with the root helper: persistence locations - root and user crontabs, cron.d and periodic jobs, " +
+			"at jobs, systemd units and timers changed in the last N days (and units enabled then), authorized_keys as " +
+			"SHA-256 fingerprints (never key bodies), /etc/ld.so.preload, sudoers.d listing, uid-0 accounts, and shell, " +
+			"loader and PAM start-up files changed in the window. Starts with a 'look first' list."}, liveTool[PersistenceArgs](s, protocol.ToolPersistence))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolIncidentSnapshot, Annotations: ro,
+		Description: "Incident response, only on hosts in incident mode (policy incident_mode, with an expiry): collect " +
+			"runtime evidence into the server's evidence bucket - on Linux every process (proc_detail for each), " +
+			"net_connections, persistence, kernel modules, firewall rules, logins and files changed in the last N hours; " +
+			"on Windows every read-only Windows tool plus changed files. Returns a summary, the object URI and its " +
+			"SHA-256; the archive never passes through you. reason (ticket ID and why) is required and audited; every " +
+			"call alerts."}, s.incidentSnapshot)
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolMemoryCapture, Annotations: ro,
+		Description: "Incident response, Linux, only on hosts whose incident mode allows memory_capture: stream a physical " +
+			"memory image (AVML) straight to the evidence bucket. Every capture needs a second person's approval in the " +
+			"console: the first call opens a request and is refused with its number; call again with the same host and " +
+			"reason once it is approved. Returns the object URI and SHA-256, never memory contents. Can take hours."}, s.memoryCapture)
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Linux hosts: run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +
@@ -180,6 +218,18 @@ type PSArgs struct {
 	Host   string `json:"host" jsonschema:"host ID or Name tag"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"max rows (default 50, max 200; Windows default 100, max 500)"`
 	Cursor int    `json:"cursor,omitempty" jsonschema:"Windows hosts only: output page cursor"`
+}
+
+// ProcArgs for proc_detail.
+type ProcArgs struct {
+	Host string `json:"host" jsonschema:"host ID or Name tag"`
+	PID  int    `json:"pid" jsonschema:"process ID (integer), e.g. from ps or net_connections"`
+}
+
+// PersistenceArgs for persistence.
+type PersistenceArgs struct {
+	Host string `json:"host" jsonschema:"host ID or Name tag"`
+	Days int    `json:"days,omitempty" jsonschema:"flag changes in the last N days (default 14, max 90)"`
 }
 
 // PageArgs selects a Windows host and an output page.
@@ -285,20 +335,22 @@ type SandboxArgs struct {
 // hostOf extracts the host field from any arg struct.
 type hostOf interface{ hostKey() string }
 
-func (a HostArgs) hostKey() string       { return a.Host }
-func (a PSArgs) hostKey() string         { return a.Host }
-func (a JournalArgs) hostKey() string    { return a.Host }
-func (a UnitArgs) hostKey() string       { return a.Host }
-func (a FileArgs) hostKey() string       { return a.Host }
-func (a TailArgs) hostKey() string       { return a.Host }
-func (a DirArgs) hostKey() string        { return a.Host }
-func (a DockerPSArgs) hostKey() string   { return a.Host }
-func (a DockerLogsArgs) hostKey() string { return a.Host }
-func (a PageArgs) hostKey() string       { return a.Host }
-func (a EventLogArgs) hostKey() string   { return a.Host }
-func (a ServicesArgs) hostKey() string   { return a.Host }
-func (a TasksArgs) hostKey() string      { return a.Host }
-func (a DefenderArgs) hostKey() string   { return a.Host }
+func (a HostArgs) hostKey() string        { return a.Host }
+func (a PSArgs) hostKey() string          { return a.Host }
+func (a JournalArgs) hostKey() string     { return a.Host }
+func (a UnitArgs) hostKey() string        { return a.Host }
+func (a FileArgs) hostKey() string        { return a.Host }
+func (a TailArgs) hostKey() string        { return a.Host }
+func (a DirArgs) hostKey() string         { return a.Host }
+func (a DockerPSArgs) hostKey() string    { return a.Host }
+func (a DockerLogsArgs) hostKey() string  { return a.Host }
+func (a PageArgs) hostKey() string        { return a.Host }
+func (a ProcArgs) hostKey() string        { return a.Host }
+func (a PersistenceArgs) hostKey() string { return a.Host }
+func (a EventLogArgs) hostKey() string    { return a.Host }
+func (a ServicesArgs) hostKey() string    { return a.Host }
+func (a TasksArgs) hostKey() string       { return a.Host }
+func (a DefenderArgs) hostKey() string    { return a.Host }
 
 // helperArgs strips the host field, leaving what the helper expects.
 func helperArgs(v any) (json.RawMessage, error) {
@@ -492,6 +544,9 @@ func liveTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 			return refused, nil, nil
 		}
 		if cc.host.IsWindows() {
+			if hint, ok := linuxRootHint[tool]; ok {
+				return s.refuse(ctx, cc, tool+" is Linux-only; on Windows "+hint), nil, nil
+			}
 			return s.runWindows(ctx, cc, tool, raw), nil, nil
 		}
 		// Validate here too, so bad arguments never leave the server.

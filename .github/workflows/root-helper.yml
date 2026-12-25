@@ -1,0 +1,123 @@
+name: Root helper
+
+# Installs the root helper with the real bootstrap script and the real
+# systemd units on a runner, then probes it as agent-ro the way the helper
+# does (testbed/rootprobe): it must see what agent-ro cannot, refuse every
+# other user, and keep the unit's hardening.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # feat/** too, so a pull request stacked on a feature branch gets CI.
+    branches: [main, 'feat/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  root:
+    name: Root helper on a real host
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Bootstrap with ROOT_REPORT=1
+        run: |
+          sudo apt-get install -y -qq openssh-server >/dev/null
+          CGO_ENABLED=0 go build -trimpath -o /tmp/ssh-mcp-helper ./cmd/ssh-mcp-helper
+          go build -o /tmp/rootprobe ./testbed/rootprobe
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/ca
+          sudo CA_PUBKEY="$(cat /tmp/ca.pub)" HELPER_SRC=/tmp/ssh-mcp-helper \
+               HELPER_SHA256="$(sha256sum /tmp/ssh-mcp-helper | cut -d' ' -f1)" \
+               ROOT_REPORT=1 bash deploy/bootstrap-target.sh
+          systemctl status ssh-mcp-root-report.socket --no-pager
+          # The probe signs with the throwaway test CA, as agent-ro.
+          sudo install -o agent-ro -m 0600 /tmp/ca /tmp/probe-ca
+          sudo install -m 0755 /tmp/rootprobe /usr/local/bin/rootprobe
+      - name: net_connections sees every process's sockets
+        run: |
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool net_connections | tee /tmp/net.txt
+          grep -E 'LISTEN .*:22 .*/sshd/root' /tmp/net.txt || { echo "::error::sshd's listener and owner not shown"; exit 1; }
+          # agent-ro alone cannot name the owner of a root socket.
+          if sudo -u agent-ro ss -tlnp | grep -q 'sshd'; then echo "::error::agent-ro already sees root's processes; test proves nothing"; exit 1; fi
+      - name: proc_detail reads a root process, environment names only
+        run: |
+          sudo env -i PATH=/usr/bin:/bin CI_SECRET_TOKEN=do-not-leak-4242 sleep 300 &
+          sleep 1
+          pid=$(pgrep -f '^sleep 300$' | head -1)
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool proc_detail -args "{\"pid\":$pid}" | tee /tmp/proc.txt
+          grep -q "$(sha256sum /usr/bin/sleep | cut -d' ' -f1)" /tmp/proc.txt || { echo "::error::exe hash missing"; exit 1; }
+          grep -q 'CI_SECRET_TOKEN' /tmp/proc.txt || { echo "::error::env name missing"; exit 1; }
+          if grep -q 'do-not-leak-4242' /tmp/proc.txt; then echo "::error::environment value leaked"; exit 1; fi
+          # agent-ro alone cannot read another user's environment or exe.
+          if sudo -u agent-ro cat /proc/$pid/environ 2>/dev/null | grep -q CI_SECRET; then echo "::error::test proves nothing"; exit 1; fi
+      - name: persistence finds planted crontab and key, never follows a planted link
+        run: |
+          echo '*/5 * * * * /var/tmp/.cache/upd' | sudo crontab -
+          sudo useradd -m -s /usr/sbin/nologin ci-svc
+          ssh-keygen -q -t ed25519 -N '' -C planted@ci -f /tmp/planted
+          sudo install -d -o ci-svc -m 0700 /home/ci-svc/.ssh
+          sudo install -o ci-svc -m 0600 /tmp/planted.pub /home/ci-svc/.ssh/authorized_keys
+          sudo -u ci-svc ln -sfn /etc/shadow /home/ci-svc/.bashrc   # replaces the skel .bashrc
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool persistence -args '{"days":2}' | tee /tmp/persist.txt
+          grep -q '/var/tmp/.cache/upd' /tmp/persist.txt || { echo "::error::root crontab missing"; exit 1; }
+          grep -q "$(ssh-keygen -lf /tmp/planted.pub | awk '{print $2}')" /tmp/persist.txt || { echo "::error::fingerprint missing"; exit 1; }
+          if grep -qF "$(awk '{print $2}' /tmp/planted.pub)" /tmp/persist.txt; then echo "::error::key body printed"; exit 1; fi
+          # /etc/shadow lines look like name:hash:19000:0:99999:7:::
+          if grep -qE ':[0-9]{4,5}:[0-9]*:99999:' /tmp/persist.txt; then echo "::error::shadow content leaked"; exit 1; fi
+          grep -q 'symbolic link' /tmp/persist.txt || { echo "::error::planted link not reported"; exit 1; }
+      - name: incident_snapshot needs a grant, then streams a verified archive
+        run: |
+          # Without a grant, with an expired one, and without a reason: refused.
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{"reason":"CI-1 check"}'; then echo "::error::no grant accepted"; exit 1; fi
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{"reason":"CI-1 check"}' -grant -until -1m; then echo "::error::expired grant accepted"; exit 1; fi
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{}' -grant; then echo "::error::missing reason accepted"; exit 1; fi
+          # A deleted binary holding a connection, as in the test bed.
+          cp "$(command -v bash)" /tmp/.ci-implant
+          python3 -m http.server 4444 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1
+          /tmp/.ci-implant -c 'exec 3<>/dev/tcp/127.0.0.1/4444; read -r -t 300 <&3' &
+          sleep 1; rm -f /tmp/.ci-implant
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool incident_snapshot -args '{"reason":"CI-1 check","hours":1}' -grant -out /tmp/snap.tgz
+          tar -xzOf /tmp/snap.tgz SUMMARY.txt | tee /tmp/summary.txt
+          grep -q 'runs a DELETED binary: /tmp/.ci-implant (deleted)' /tmp/summary.txt || { echo "::error::deleted binary not flagged"; exit 1; }
+          tar -xzOf /tmp/snap.tgz firewall.txt | head -20
+          (cd /tmp && mkdir -p snap && tar -xzf snap.tgz -C snap && cd snap && sha256sum -c MANIFEST.sha256)
+      - name: memory_capture under the real unit (MEMORY_CAPTURE=1, kcore stand-in)
+        run: |
+          # A stand-in for AVML that reads the first MiB of /proc/kcore: it
+          # proves the drop-in's capabilities reach the acquisition tool
+          # through NoNewPrivileges and the seccomp filter, without imaging
+          # the runner's memory.
+          printf '#!/bin/sh\n[ "$1 $2" = "--compress /dev/stdout" ] || exit 9\nexec head -c 1048576 /proc/kcore\n' > /tmp/kcore-avml
+          sudo CA_PUBKEY="$(cat /tmp/ca.pub)" HELPER_SRC=/tmp/ssh-mcp-helper \
+               HELPER_SHA256="$(sha256sum /tmp/ssh-mcp-helper | cut -d' ' -f1)" \
+               ROOT_REPORT=1 MEMORY_CAPTURE=1 AVML_SRC=/tmp/kcore-avml \
+               AVML_SHA256="$(sha256sum /tmp/kcore-avml | cut -d' ' -f1)" bash deploy/bootstrap-target.sh
+          sudo systemctl restart ssh-mcp-root-report.socket
+          systemctl show ssh-mcp-root-report.service -p CapabilityBoundingSet
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool memory_capture -args '{"reason":"CI-1 memory"}' -grant; then echo "::error::memory without approver accepted"; exit 1; fi
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool memory_capture -args '{"reason":"CI-1 memory"}' -grant -approver console:ci -out /tmp/mem.bin
+          test "$(stat -c %s /tmp/mem.bin)" = 1048576 || { echo "::error::kcore not read"; exit 1; }
+          # Other tools still drop the memory capabilities before reading.
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool net_connections >/dev/null
+      - name: Other users and bad certificates are refused
+        run: |
+          if sudo -u nobody rootprobe -ca /tmp/probe-ca -tool net_connections; then
+            echo "::error::another user reached the root helper"; exit 1
+          fi
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/other-ca
+          sudo install -o agent-ro -m 0600 /tmp/other-ca /tmp/probe-other-ca
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-other-ca -tool net_connections; then
+            echo "::error::a certificate from another CA was accepted"; exit 1
+          fi
+      - name: Unit hardening score
+        if: always()
+        run: systemd-analyze security ssh-mcp-root-report.service --no-pager | tail -3
+      - name: Logs on failure
+        if: failure()
+        run: sudo journalctl -u ssh-mcp-root-report.service -u ssh-mcp-root-report.socket --no-pager | tail -80

@@ -13,6 +13,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/identity"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/policy"
+	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
 )
 
@@ -123,5 +124,36 @@ func TestReload(t *testing.T) {
 	}
 	if _, broken, err := st.Verify(ctx); err != nil || broken != 0 {
 		t.Fatalf("audit chain: broken=%d err=%v", broken, err)
+	}
+}
+
+// Evidence mirror paths from the config survive every reload, and the
+// home_ssh mount (/home/) is accepted because it leads to a glob entry.
+func TestReloadKeepsEvidencePaths(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "policy.yaml")
+	if err := os.WriteFile(file, []byte(polA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := store.Open(filepath.Join(dir, "audit.db"))
+	defer st.Close()
+	p0, _ := policy.Load(file, KnownTools)
+	prefixes, allow, err := sandbox.ResolveEvidencePaths([]string{"home_ssh", "var_www"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := &fakePaths{}
+	r := &Reloader{Path: file, Holder: policy.NewHolder(p0), CA: ca, Store: st, ExtraAllow: allow,
+		SandboxPrefixes: append([]string{"/var/log/"}, prefixes...), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := r.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p := r.Holder.Load()
+	if !p.CheckPath("/var/www/html/index.php", false) || !p.CheckPath("/home/alice/.ssh/authorized_keys", false) ||
+		p.CheckPath("/home/alice/.ssh/id_ed25519", false) || p.CheckPath("/home/alice/.bash_history", false) {
+		t.Fatalf("evidence paths lost or too wide: %v", p.Paths.Allow)
+	}
+	if len(ca.set) != 1 || !strings.Contains(ca.set[0], "/home/*/.ssh/authorized_keys") {
+		t.Fatalf("certificate paths %v", ca.set)
 	}
 }

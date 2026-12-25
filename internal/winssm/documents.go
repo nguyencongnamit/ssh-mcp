@@ -59,6 +59,12 @@ type Doc struct {
 	About   string
 	Timeout int // seconds the script may run
 	Params  []Param
+	// Includes lists other tool scripts this document carries, each wrapped
+	// as a function Get-SshMcpSnap<Name> that the script calls (snapshot).
+	Includes []string
+	// S3Output means the document's full output goes to the evidence
+	// bucket and only its first part is read inline.
+	S3Output bool
 }
 
 // Common parameters every document has.
@@ -114,6 +120,13 @@ var Docs = []Doc{
 		{Name: "MaxDetections", Pattern: `^[0-9]{1,3}$`, Default: "50", Desc: "Detections, 1-500."},
 	}},
 	{Tool: "iis_overview", Suffix: "iis", Script: "iis", Timeout: 60, About: "IIS sites, bindings, paths, log folders, app pools, worker children"},
+	{Tool: "incident_snapshot", Suffix: "snapshot", Script: "snapshot", Timeout: 900, S3Output: true,
+		About:    "Incident snapshot: every read-only tool above plus files changed in the last N hours, written to the evidence bucket",
+		Includes: []string{"overview", "ps", "net", "autoruns", "tasks", "services", "accounts", "defender", "iis", "events"},
+		Params: []Param{
+			{Name: "Reason", Pattern: `^([A-Za-z0-9][A-Za-z0-9 _.,:#/()+=@-]{2,199})?$`, Default: "", Desc: "Incident or ticket ID and why (required; checked by the server too)."},
+			{Name: "Hours", Pattern: `^[0-9]{1,3}$`, Default: "24", Desc: "List files changed in the last N hours (1-168)."},
+		}},
 }
 
 // ByTool returns the document for an MCP tool.
@@ -175,7 +188,15 @@ func (d Doc) Content() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	src := strings.ReplaceAll(string(common)+"\n"+string(body), "\r\n", "\n")
+	var inc strings.Builder
+	for _, name := range d.Includes {
+		b, err := scripts.ReadFile("scripts/" + name + ".ps1")
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&inc, "function Get-SshMcpSnap%s {\n%s\n}\n", strings.ToUpper(name[:1])+name[1:], strings.TrimRight(string(b), "\n"))
+	}
+	src := strings.ReplaceAll(string(common)+"\n"+inc.String()+string(body), "\r\n", "\n")
 	params := map[string]ssmParam{}
 	for _, p := range d.AllParams() {
 		params[p.Name] = ssmParam{Type: "String", Description: p.Desc, Default: p.Default, AllowedPattern: p.Pattern, InterpolationType: "ENV_VAR"}

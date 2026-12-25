@@ -1,0 +1,53 @@
+# ssh-mcp root helper. It reads, as root, what agent-ro cannot: every
+# process's /proc entries, root and user crontabs, authorized_keys, the
+# firewall rule set. It answers typed requests only (no command, path or
+# pattern arguments), runs each in a fresh child, re-verifies the session's
+# CA-signed certificate, and drops every capability after reading.
+# See internal/rootreport and docs/threat-model.md.
+[Unit]
+Description=ssh-mcp root helper (runtime evidence, read-only)
+Requires=ssh-mcp-root-report.socket
+After=ssh-mcp-root-report.socket
+
+[Service]
+ExecStart=/usr/local/libexec/ssh-mcp-helper --root-report
+User=root
+# Read any file, inspect any process, list firewall rules. Nothing else.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=
+NoNewPrivileges=yes
+# The whole file system is read-only for this service, homes included.
+# No PrivateTmp and no PrivateDevices: those would hide the host's /tmp,
+# /var/tmp and /dev/shm, where implants live. Device nodes stay closed.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=no
+PrivateDevices=no
+DevicePolicy=closed
+UMask=0077
+# No network: AF_INET/AF_INET6 sockets are refused (also by the helper's
+# own seccomp filter). It stays in the host's network namespace so that
+# /proc/net and nft show the host's sockets and rules.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@debug @mount @module @raw-io @reboot @swap @clock @cpu-emulation @obsolete
+SystemCallErrorNumber=EPERM
+# Evidence collection must not starve the incident host.
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=50%
+MemoryMax=768M
+TasksMax=32

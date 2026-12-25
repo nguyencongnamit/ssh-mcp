@@ -27,6 +27,13 @@ type Call struct {
 	// in the "/c/dir/file" form; IsDir is true for list_dir.
 	PolicyPath string
 	IsDir      bool
+	// OutputS3Bucket and OutputS3Prefix send the document's full output to
+	// S3 (incident_snapshot); the server sets them from its evidence
+	// config, never from arguments.
+	OutputS3Bucket string
+	OutputS3Prefix string
+	// Wait overrides the runner's wait for this call.
+	Wait time.Duration
 }
 
 // Args the Windows tools accept. Field names match the MCP schemas.
@@ -77,6 +84,11 @@ type (
 	tasksArgs struct {
 		IncludeMicrosoft bool `json:"include_microsoft,omitempty"`
 		Offset           int  `json:"cursor,omitempty"`
+	}
+	snapshotArgs struct {
+		Reason string `json:"reason"`
+		Hours  int    `json:"hours,omitempty"`
+		Days   int    `json:"days,omitempty"` // Linux persistence window; unused here
 	}
 	defenderArgs struct {
 		MaxDetections int `json:"max_detections,omitempty"`
@@ -181,6 +193,17 @@ func Normalize(tool string, raw json.RawMessage) (*Call, error) {
 		if err = protocol.DecodeStrict(raw, &a); err == nil {
 			c.Params["MaxDetections"] = strconv.Itoa(clamp(a.MaxDetections, 50, 500))
 			err = setOffset(a.Offset)
+		}
+	case "incident_snapshot":
+		var a snapshotArgs
+		if err = protocol.DecodeStrict(raw, &a); err == nil {
+			if !protocol.ValidReason(a.Reason) {
+				err = invalid("reason is required: 3-200 characters (letters, digits, space and _ . , : # / ( ) + = @ -)")
+				break
+			}
+			c.Params["Reason"] = a.Reason
+			c.Params["Hours"] = strconv.Itoa(clamp(a.Hours, protocol.DefaultChangedHours, protocol.MaxChangedHours))
+			c.Params["Offset"] = "0"
 		}
 	default:
 		return nil, invalid("tool %q has no argument mapping", tool)

@@ -23,6 +23,26 @@ All notable changes are documented here. The format follows
   multi-element `**/a/b` patterns. Redaction: ASP.NET machine keys, `ConvertTo-SecureString` literals,
   `net user` passwords.
 
+- **Runtime evidence** (opt-in per host, `ROOT_REPORT=1`): a single-purpose root helper on a unix socket
+  only `agent-ro` can open (`SO_PEERCRED`, seccomp, capability bounding set and drop, child per request,
+  certificate re-check), and the tools `net_connections`, `proc_detail` (integer PID, SHA-256 of the running
+  binary, deleted flag, parent chain, env names only), `persistence` (cron, systemd, `ld.so.preload`,
+  `authorized_keys` as fingerprints, `sudoers.d` listing, rc files; mtime or ctime in a window ≤ 90 days).
+- **Incident mode**: `incident_mode` policy entries with a required expiry; `incident_snapshot` (Linux tar.gz
+  with SHA-256 manifest; Windows via the new fixed SSM document `ssh-mcp-win-snapshot`) streamed to an
+  evidence sink (directory or S3, create-only, `.sha256` sidecar, hash in the audit log) with only a summary
+  returned. Alert rule `incident`.
+- **`memory_capture`** (Linux, `MEMORY_CAPTURE=1`, off by default): AVML image streamed to the evidence sink,
+  never through the agent, behind incident mode and a two-person rule (console Approvals page, single use).
+- **Evidence mirror paths**: `sandbox.evidence_paths` (`opt`, `srv`, `var_www`, `var_spool_cron`,
+  `home_ssh`), each off unless named and also opted into by the host (`EVIDENCE_PATHS`). Path policy allow
+  entries may use wildcards.
+- Design doc: [`kube_read`](docs/design/kube-read.md), read-only Kubernetes evidence (not implemented).
+
+### Fixed
+
+- Data race between the sandbox mirror's `Close` and its refresh loop.
+
 ### Security
 
 - Build with Go 1.26.12 (net/http and httputil fixes: GO-2026-7052, -7051, -7049, -7037, -6859) and

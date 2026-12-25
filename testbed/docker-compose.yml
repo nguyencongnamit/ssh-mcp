@@ -9,6 +9,10 @@ services:
     networks: [bed]
     # Exposed on localhost only so the e2e suite can attack sshd directly.
     ports: ["127.0.0.1:18472:22"]
+    # What the root helper's systemd unit grants on a real host (Docker's
+    # defaults lack the first two). The helper keeps only these and drops
+    # the rest of Docker's default set itself.
+    cap_add: [SYS_PTRACE, DAC_READ_SEARCH, NET_ADMIN]
   bastion:
     build: ./bastion
     # Static address: certificates for jump hosts are pinned to it.

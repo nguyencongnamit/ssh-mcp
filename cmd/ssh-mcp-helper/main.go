@@ -7,6 +7,16 @@
 //	agent-sftp: ForceCommand /usr/local/libexec/ssh-mcp-helper --sftp
 //	            a read-only SFTP server that hides every path the policy denies.
 //
+// On hosts that enable the runtime evidence tools (ROOT_REPORT=1), systemd
+// runs
+//
+//	ssh-mcp-helper --root-report
+//
+// as root, with a reduced capability set, on a socket only agent-ro can
+// open (deploy/ssh-mcp-root-report.socket). It answers typed requests from
+// agent-ro's helper in a fresh child process each (--root-report-conn); see
+// internal/rootreport. It is not reachable over SSH.
+//
 // Optionally, on hosts that enable the Docker tools, systemd runs
 //
 //	ssh-mcp-helper --docker-proxy
@@ -57,6 +67,16 @@ func main() {
 			return
 		case "--sftp":
 			sftpMode = true
+		case "--root-report":
+			if err := rootReport(os.Args[2:]); err != nil {
+				fail(1, "root helper: %v", err)
+			}
+			return
+		case "--root-report-conn":
+			if err := rootReportConn(); err != nil {
+				fail(1, "root helper request: %v", err)
+			}
+			return
 		case "--docker-proxy":
 			if os.Geteuid() == 0 || os.Getuid() == 0 {
 				fail(1, "refusing to run as root")
@@ -82,6 +102,11 @@ func main() {
 	}
 	h := helper.New(floor)
 	h.CertPaths = certPaths
+	if p := os.Getenv("SSH_USER_AUTH"); p != "" {
+		if b, err := os.ReadFile(p); err == nil && len(b) <= protocol.MaxRootRequestBytes/2 {
+			h.AuthInfo = b
+		}
+	}
 
 	if sftpMode {
 		if err := h.ServeSFTP(stdio{}); err != nil {

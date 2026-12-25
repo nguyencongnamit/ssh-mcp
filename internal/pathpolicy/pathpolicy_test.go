@@ -1,6 +1,9 @@
 package pathpolicy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDefaultPolicy(t *testing.T) {
 	p := Default()
@@ -134,4 +137,67 @@ func TestLinuxEvidenceDenies(t *testing.T) {
 			t.Errorf("%s denied, want allowed", p)
 		}
 	}
+}
+
+func TestGlobAllow(t *testing.T) {
+	p := Policy{Allow: []string{"/home/*/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys2", "/srv/*/htdocs/"}, Deny: Default().Deny}
+	for _, c := range []struct {
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{"/home/alice/.ssh/authorized_keys", false, true},
+		{"/home/alice/.ssh/authorized_keys2", false, true},
+		{"/home/alice/.ssh", true, true}, // on the way: listable
+		{"/home/alice", true, true},
+		{"/home", true, true},
+		{"/", true, true},
+		{"/home/alice/.ssh/id_ed25519", false, false}, // not allowed, and denied anyway
+		{"/home/alice/.ssh/known_hosts", false, false},
+		{"/home/alice/.bashrc", false, false},
+		{"/home/alice/docs", true, false},
+		{"/home/alice/.ssh/authorized_keys", true, false}, // exact entries are files
+		{"/home/alice/.ssh", false, false},
+		{"/home/a/b/.ssh/authorized_keys", false, false}, // * is one element
+		{"/home/alice/.ssh/authorized_keys/x", false, false},
+		{"/home/../etc/shadow", false, false},
+		{"/home/alice/../../etc/passwd", false, false},
+		{"/srv/site/htdocs/index.php", false, true},
+		{"/srv/site/htdocs/up/a.php", false, true},
+		{"/srv/site/htdocs", true, true},
+		{"/srv/site/htdocs", false, false},
+		{"/srv/site/htdocs/.env", false, false}, // deny list still wins
+		{"/srv/site/backup.sql", false, false},
+		{"/srv/site", true, true},
+		{"/etc", true, false},
+		{"/", false, false},
+	} {
+		if got := p.Allowed(c.path, c.isDir); got != c.want {
+			t.Errorf("Allowed(%q, dir=%v) = %v, want %v", c.path, c.isDir, got, c.want)
+		}
+	}
+	// A malformed pattern allows nothing.
+	if (Policy{Allow: []string{"/home/[/x"}}).Allowed("/home/[/x", false) {
+		t.Error("bad pattern allowed")
+	}
+}
+
+func FuzzGlobAllow(f *testing.F) {
+	f.Add("/home/alice/.ssh/authorized_keys", false)
+	f.Add("/home/alice/.ssh/id_rsa", false)
+	f.Add("/home/../etc/shadow", false)
+	p := Policy{Allow: []string{"/home/*/.ssh/authorized_keys"}, Deny: Default().Deny}
+	f.Fuzz(func(t *testing.T, s string, isDir bool) {
+		if !p.Allowed(s, isDir) {
+			return
+		}
+		c := Clean(s)
+		el := strings.Split(strings.TrimPrefix(c, "/"), "/")
+		switch {
+		case isDir && len(el) <= 3 && (c == "/" || el[0] == "home") && (len(el) < 3 || el[2] == ".ssh"):
+		case !isDir && len(el) == 4 && el[0] == "home" && el[2] == ".ssh" && el[3] == "authorized_keys":
+		default:
+			t.Fatalf("allowed %q (dir=%v)", s, isDir)
+		}
+	})
 }

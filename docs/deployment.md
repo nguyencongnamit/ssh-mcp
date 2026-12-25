@@ -100,6 +100,93 @@ can open. See [tools](tools.md#docker-tools).
 Remove with `deploy/remove-target.sh`; untagging alone cuts access at the IAM
 layer.
 
+## Runtime evidence
+
+Off by default, per host and per feature. Bootstrap flags (all with the
+same `bootstrap-target.sh` run, keep the listed files next to it):
+
+| Flag | Installs | Needs |
+|---|---|---|
+| `ROOT_REPORT=1` | root helper unit and socket: `net_connections`, `proc_detail`, `persistence`, `incident_snapshot` | `ssh-mcp-root-report.socket`, `.service` |
+| `MEMORY_CAPTURE=1` | pinned AVML at `/usr/local/libexec/ssh-mcp-avml` and the drop-in that adds `CAP_SYS_RAWIO`/`CAP_SYS_ADMIN` | `ROOT_REPORT=1`, `ssh-mcp-root-report-memory.conf`, `AVML_SHA256` and `AVML_SRC` or an `https` `AVML_URL` |
+| `EVIDENCE_PATHS="opt var_www home_ssh"` | widens the host's path floor for the sandbox mirror's evidence paths | the server's `sandbox.evidence_paths`; see [configuration](configuration.md#evidence-mirror-paths) |
+
+```sh
+CA_PUBKEY="$(cat ssh-mcp-ca.pub)" HELPER_URL=... HELPER_SHA256=... \
+ROOT_REPORT=1 MEMORY_CAPTURE=1 AVML_URL=https://.../avml AVML_SHA256=<sha256> \
+  ./deploy/bootstrap-target.sh
+```
+
+Running it again without a flag does not remove that feature; use
+`remove-target.sh` (it removes all of them) and bootstrap again.
+
+### Evidence sink
+
+`incident_snapshot` and `memory_capture` refuse to run without one. In
+`ssh-mcp.yaml`:
+
+```yaml
+evidence:
+  s3:
+    bucket: example-ir-evidence
+    prefix: ssh-mcp
+    region: us-east-1
+    kms_key_id: alias/example-ir-evidence   # optional, SSE-KMS
+  # dir: /var/lib/ssh-mcp/evidence          # or a local, write-once volume
+```
+
+Objects are `<prefix>/<host>/<UTC time>-<call id>-<tool>.<ext>` plus a
+`.sha256` sidecar, created once and never overwritten.
+
+IAM for the **server's** role: write only, nothing else on the bucket.
+
+```json
+{
+  "Effect": "Allow",
+  "Action": "s3:PutObject",
+  "Resource": "arn:aws:s3:::example-ir-evidence/ssh-mcp/*"
+}
+```
+
+Add `kms:GenerateDataKey` on the key when `kms_key_id` is set. No
+`GetObject`, `ListBucket` or `DeleteObject`: the server never reads
+evidence back. For Windows snapshots the **instance role** of each
+Windows host needs the same `s3:PutObject` on the prefix, because the SSM
+Agent writes the output.
+
+Recommended on the bucket: **Object Lock** (compliance or governance mode,
+retention to match your incident process), versioning, Block Public
+Access, default encryption with a dedicated KMS key, server access logs or
+CloudTrail data events for reads, and a bucket policy that allows reads
+only to the people handling the incident. The memory images in it are as
+sensitive as the hosts themselves.
+
+### Incident mode
+
+**On** for a host: add an entry to `policy.yaml`, check it with
+`ssh-mcp policy check`, and reload (`systemctl reload ssh-mcp`, SIGHUP;
+the reload is audited).
+
+```yaml
+incident_mode:
+  - name: web-intrusion
+    ticket: INC-1234
+    ids: [i-0123456789abcdef0]        # or hosts: { tags: { app: [web] } }
+    until: "2027-01-02T00:00:00Z"     # required, at most 30 days ahead
+    memory_capture: false             # true allows memory_capture (still two-person)
+```
+
+A rule must also grant the tools (`incident_snapshot`, `memory_capture`)
+to the responders, like any other tool. **Off**: delete the entry and
+reload, or let `until` pass; calls then fail with "incident mode for this
+host expired at …". Every call, refusal and stored object alerts through
+the `incident` alert rule.
+
+`memory_capture` additionally needs a second person: the first call opens
+a request on the console's **Approvals** page; someone other than the
+requester approves it there, and the agent repeats the call within 30
+minutes. Each approval works once.
+
 ### OpenSSH 9.8+ source penalties
 
 OpenSSH 9.8 and later (Amazon Linux 2023 ships 9.9, Ubuntu 26.04 ships 10.2) penalise a source address
@@ -174,3 +261,6 @@ aws ssm start-session --target <server-instance-id> \
 - [ ] Review console refusals and redaction counts for two weeks.
 - [ ] Fix permissions on any world-readable secret the pilot surfaces.
 - [ ] Widen to all staging, enable OIDC, then production for on-call groups.
+- [ ] Runtime evidence: evidence bucket with Object Lock first, then
+      `ROOT_REPORT=1` on staging, one drill with `incident_mode` on and off,
+      and `MEMORY_CAPTURE=1` only where memory forensics is in your plan.

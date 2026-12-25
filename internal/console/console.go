@@ -253,7 +253,7 @@ func (c *Console) Handler() (http.Handler, error) {
 		c.Loc = time.Local
 	}
 	c.tmpl = map[string]*template.Template{}
-	for _, page := range []string{"overview", "activity", "record", "hosts", "identities", "policy", "integrity"} {
+	for _, page := range []string{"overview", "activity", "record", "hosts", "identities", "policy", "integrity", "approvals"} {
 		t, err := template.New("layout.html").Funcs(c.funcs()).ParseFS(assets, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -273,6 +273,9 @@ func (c *Console) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /kill", c.post(c.kill))
 	mux.HandleFunc("POST /unkill", c.post(c.unkill))
 	mux.HandleFunc("POST /token/revoke", c.post(c.revoke))
+	mux.HandleFunc("GET /approvals", c.approvals)
+	mux.HandleFunc("POST /approvals/{id}/approve", c.post(c.decide(true)))
+	mux.HandleFunc("POST /approvals/{id}/reject", c.post(c.decide(false)))
 	return c.secure(c.auth(mux)), nil
 }
 
@@ -643,6 +646,52 @@ func (c *Console) revoke(r *http.Request) (string, error) {
 	}
 	c.audit(r.Context(), "token_revoke", "bot:"+name, "")
 	return "/identities", nil
+}
+
+type approvalRow struct {
+	ID                                       int64
+	Host, Requester, Reason, State, Approver string
+	Created, Expires                         string
+	Open                                     bool
+}
+
+func (c *Console) approvals(w http.ResponseWriter, r *http.Request) {
+	list, err := c.Store.ListApprovals(r.Context(), 100)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	now := time.Now()
+	rows := make([]approvalRow, 0, len(list))
+	for _, a := range list {
+		state := a.State
+		if (state == "pending" || state == "approved") && !now.Before(a.Expires) {
+			state = "expired"
+		}
+		rows = append(rows, approvalRow{ID: a.ID, Host: a.Host, Requester: a.Requester, Reason: a.Reason, State: state, Approver: a.Approver,
+			Created: a.Created.Format(time.RFC3339Nano), Expires: a.Expires.Format(time.RFC3339Nano), Open: state == "pending"})
+	}
+	c.render(w, r, "approvals", "Approvals", struct{ List []approvalRow }{rows})
+}
+
+// decide approves or rejects a memory_capture request as console:<user>.
+func (c *Console) decide(approve bool) func(r *http.Request) (string, error) {
+	return func(r *http.Request) (string, error) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			return "", fmt.Errorf("bad request id")
+		}
+		a, err := c.Store.DecideApproval(r.Context(), id, "console:"+c.User, approve)
+		if err != nil {
+			return "", err
+		}
+		tool := "reject_capture"
+		if approve {
+			tool = "approve_capture"
+		}
+		c.audit(r.Context(), tool, fmt.Sprintf("%s #%d", a.Host, a.ID), fmt.Sprintf("requested by %s: %s", a.Requester, a.Reason))
+		return "/approvals", nil
+	}
 }
 
 // safeBack only allows local paths, so a crafted form cannot redirect off-site.

@@ -15,6 +15,10 @@ Set-StrictMode -Version 3.0
 
 $script:SshMcpOut = New-Object System.Text.StringBuilder
 $script:PageChars = 20000
+# Snapshot mode (incident_snapshot only): Write-Page hands the text to the
+# snapshot driver instead of printing one page.
+$script:SshMcpSnapshot = $false
+$script:SnapText = ''
 
 function Get-SshMcpParam {
     param([string]$Name, [string]$Pattern, [string]$Default)
@@ -63,6 +67,11 @@ function Protect-SshMcpText {
 }
 
 function Write-Page {
+    if ($script:SshMcpSnapshot) {
+        $script:SnapText = $script:SnapText + $script:SshMcpOut.ToString()
+        [void]$script:SshMcpOut.Clear()
+        return
+    }
     $all = Protect-SshMcpText $script:SshMcpOut.ToString()
     if ($script:Offset -ge $all.Length) {
         if ($script:Offset -gt 0) { Write-Output ('[ssh-mcp: cursor ' + $script:Offset + ' is past the end (' + $all.Length + ' chars)]') }

@@ -140,7 +140,24 @@ func (c *CA) IssueLive(keyID, sourceAddr string) (*Ephemeral, error) {
 	if sourceAddr != "" {
 		opts["source-address"] = sourceAddr
 	}
-	return c.issue(keyID, PrincipalLive, c.LiveTTL, opts)
+	return c.issue(keyID, PrincipalLive, c.LiveTTL, opts, nil)
+}
+
+// IssueLiveExt is IssueLive with extra certificate extensions, such as an
+// incident grant (protocol.IncidentExtension). It cannot replace the path
+// policy extension.
+func (c *CA) IssueLiveExt(keyID, sourceAddr string, ext map[string]string) (*Ephemeral, error) {
+	if c.HelperPath == "" {
+		return nil, errors.New("helper path not set")
+	}
+	if _, clash := ext[PathsExtension]; clash {
+		return nil, errors.New("extra extensions cannot replace the path policy")
+	}
+	opts := map[string]string{"force-command": c.HelperPath}
+	if sourceAddr != "" {
+		opts["source-address"] = sourceAddr
+	}
+	return c.issue(keyID, PrincipalLive, c.LiveTTL, opts, ext)
 }
 
 // IssueSFTP mints a key pair and a read-only-mirror certificate. The target's
@@ -150,7 +167,7 @@ func (c *CA) IssueSFTP(keyID, sourceAddr string) (*Ephemeral, error) {
 	if sourceAddr != "" {
 		opts["source-address"] = sourceAddr
 	}
-	return c.issue(keyID, PrincipalSFTP, c.SFTPTTL, opts)
+	return c.issue(keyID, PrincipalSFTP, c.SFTPTTL, opts, nil)
 }
 
 // SetPaths replaces the embedded path policy for certificates issued from
@@ -167,7 +184,7 @@ func (c *CA) paths() string {
 	return c.Paths
 }
 
-func (c *CA) issue(keyID, principal string, ttl time.Duration, opts map[string]string) (*Ephemeral, error) {
+func (c *CA) issue(keyID, principal string, ttl time.Duration, opts, ext map[string]string) (*Ephemeral, error) {
 	paths := c.paths()
 	if paths == "" {
 		return nil, errors.New("CA has no path policy to embed")
@@ -198,6 +215,9 @@ func (c *CA) issue(keyID, principal string, ttl time.Duration, opts map[string]s
 			// No permit-* extensions: no pty, forwarding, agent, X11 or rc.
 			Extensions: map[string]string{PathsExtension: paths},
 		},
+	}
+	for k, v := range ext {
+		cert.Permissions.Extensions[k] = v
 	}
 	if err := cert.SignCert(rand.Reader, c.signer); err != nil {
 		return nil, err
