@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a signed ssh-mcp-agent release once an hour
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

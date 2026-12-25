@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"sort"
 	"syscall"
+	"time"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/agent"
 	"github.com/nguyencongnamit/ssh-mcp/internal/agentproto"
@@ -65,9 +67,11 @@ func run(args []string) (int, error) {
 			cfg.Server, cfg.Host, cfg.IncidentMode, cfg.MemoryCapture, cfg.Journal.Enabled)
 		fmt.Println("sandbox:", agent.SandboxReport())
 		return 0, nil
+	case "update":
+		return update(*path)
 	case "run":
 	default:
-		return 2, errors.New("usage: ssh-mcp-agent [run|check|catalog|version] [-config path]")
+		return 2, errors.New("usage: ssh-mcp-agent [run|check|update|catalog|version] [-config path]")
 	}
 	cfg, raw, err := loadConfig(*path)
 	if err != nil {
@@ -122,4 +126,41 @@ func loadConfig(path string) (*agent.Config, []byte, error) {
 		return nil, nil, err
 	}
 	return cfg, b, nil
+}
+
+// update applies a parked, signed update offer (root, from the
+// ssh-mcp-agent-update timer).
+func update(path string) (int, error) {
+	if os.Geteuid() != 0 {
+		return 1, errors.New("update runs as root (ssh-mcp-agent-update.service)")
+	}
+	cfg, _, err := loadConfig(path)
+	if err != nil {
+		return 1, err
+	}
+	if cfg.ReleaseKey == "" {
+		fmt.Println("self-update is off (no release_key in the agent configuration)")
+		return 0, nil
+	}
+	key, err := agent.LoadReleaseKey(cfg.ReleaseKey)
+	if err != nil {
+		return 1, err
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return 1, err
+	}
+	u := &agent.Updater{Cfg: cfg, BinPath: bin, Current: version, Key: key, Wait: 2 * time.Minute,
+		Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) },
+		Restart: func(ctx context.Context) error {
+			return exec.CommandContext(ctx, "systemctl", "restart", "ssh-mcp-agent.service").Run()
+		}}
+	err = u.Run(context.Background())
+	if errors.Is(err, agent.ErrNoOffer) {
+		return 0, nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
 }

@@ -6,8 +6,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -15,9 +17,11 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/nguyencongnamit/ssh-mcp/internal/agent"
 	"github.com/nguyencongnamit/ssh-mcp/internal/agentca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/agenthub"
 	"github.com/nguyencongnamit/ssh-mcp/internal/agentproto"
@@ -207,6 +211,12 @@ func startAgents(ctx context.Context, cfg *config.Config, hub *agenthub.Hub, log
 		return nil, err
 	}
 	hub.CA, hub.Signer = authority, signer
+	if len(a.Updates) > 0 {
+		hub.Updates = map[string]agentproto.UpdateOffer{}
+		for _, u := range a.Updates {
+			hub.Updates[u.Platform] = agentproto.UpdateOffer{Version: u.Version, URL: u.URL, SHA256: u.SHA256, Sig: u.Sig}
+		}
+	}
 	hub.Heartbeat = time.Duration(a.HeartbeatMinutes) * time.Minute
 	hub.RequireIdentity = a.RequireIdentity
 	if a.EC2IdentityCerts != "" {
@@ -271,4 +281,74 @@ func startAgents(ctx context.Context, cfg *config.Config, hub *agenthub.Hub, log
 		log.Info("agent task key", "public", string(pub))
 	}
 	return hs, nil
+}
+
+// agentRelease runs "ssh-mcp agent-release keygen|sign": the offline
+// release key. Keep it off the server: whoever holds it can ship code to
+// every agent that pins its public key.
+func agentRelease(sub string, rest []string) error {
+	fs := flag.NewFlagSet("agent-release "+sub, flag.ExitOnError)
+	key := fs.String("key", "", "release private key (PKCS#8 PEM)")
+	out := fs.String("out", "", "keygen: path for the new private key; the public key goes to <out>.pub")
+	ver := fs.String("version", "", "sign: release version, e.g. v0.7.0")
+	platform := fs.String("platform", "linux/amd64", "sign: GOOS/GOARCH of the binary")
+	file := fs.String("file", "", "sign: the release binary")
+	url := fs.String("url", "", "sign: where agents download it (https)")
+	fs.Parse(rest) //nolint:errcheck
+	switch sub {
+	case "keygen":
+		if *out == "" {
+			return errors.New("-out is required")
+		}
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		der, _ := x509.MarshalPKCS8PrivateKey(priv)
+		f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := pem.Encode(f, &pem.Block{Type: "PRIVATE KEY", Bytes: der}); err != nil {
+			f.Close()
+			return err
+		}
+		f.Close()
+		pder, _ := x509.MarshalPKIXPublicKey(pub)
+		if err := os.WriteFile(*out+".pub", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pder}), 0o644); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Release key: %s (keep offline). Public key for hosts (RELEASE_KEY_FILE): %s.pub\n", *out, *out)
+		return nil
+	case "sign":
+		if *key == "" || *ver == "" || *file == "" || !strings.HasPrefix(*url, "https://") {
+			return errors.New("-key, -version, -file and an https -url are required")
+		}
+		b, err := os.ReadFile(*key)
+		if err != nil {
+			return err
+		}
+		blk, _ := pem.Decode(b)
+		if blk == nil {
+			return errors.New("no PEM block in -key")
+		}
+		k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
+		if err != nil {
+			return err
+		}
+		priv, ok := k.(ed25519.PrivateKey)
+		if !ok {
+			return errors.New("release key must be Ed25519")
+		}
+		bin, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(bin)
+		h := hex.EncodeToString(sum[:])
+		fmt.Printf("    - { platform: %s, version: %s, url: %q, sha256: %s, sig: %q }\n", *platform, *ver, *url, h, agent.SignRelease(priv, *ver, h, *platform))
+		fmt.Fprintln(os.Stderr, "Add the line above under agents.updates in the server config and reload.")
+		return nil
+	}
+	return errors.New("usage: ssh-mcp agent-release keygen -out KEY | sign -key KEY -version V -platform OS/ARCH -file BIN -url URL")
 }

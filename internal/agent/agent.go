@@ -202,8 +202,12 @@ func (a *Agent) heartbeats(ctx context.Context, stop context.CancelCauseFunc) {
 		case r.Stop:
 			stop(ErrStopped)
 			return
-		case r.IntervalSec >= 60 && r.IntervalSec <= 3600:
-			interval = time.Duration(r.IntervalSec) * time.Second
+		default:
+			a.markHealthy()
+			a.parkOffer(r.Update)
+			if r.IntervalSec >= 60 && r.IntervalSec <= 3600 {
+				interval = time.Duration(r.IntervalSec) * time.Second
+			}
 		}
 		select {
 		case <-time.After(interval):
@@ -218,7 +222,7 @@ func (a *Agent) heartbeat(ctx context.Context) (*agentproto.HeartbeatReply, erro
 	ov, ports := a.Exec.Inventory(ctx)
 	_, rerr := os.Stat(a.Cfg.RootSocket)
 	return a.Client.Heartbeat(ctx, agentproto.Heartbeat{
-		RootHelper: rerr == nil, Sandbox: SandboxReport(),
+		RootHelper: rerr == nil, Sandbox: SandboxReport(), Platform: Platform(),
 		Version: Version, PolicyHash: PolicyHash(a.ConfigRaw, floor),
 		Overview: ov, Ports: ports, Journal: a.Journal != nil,
 		Incident: a.Cfg.IncidentMode, Memory: a.Cfg.MemoryCapture,

@@ -63,6 +63,9 @@ type Hub struct {
 	// RequireIdentity refuses enrolment without a verified identity.
 	RequireIdentity bool
 	Heartbeat       time.Duration
+	// Updates are signed release offers by platform (GOOS/GOARCH), relayed
+	// to agents running another version. The server cannot sign them.
+	Updates map[string]agentproto.UpdateOffer
 	// Audit records agent lifecycle events (enrol, renew, revoke refusals).
 	Audit func(ctx context.Context, host, tool, decision, reason string)
 
@@ -659,7 +662,11 @@ func (h *Hub) heartbeat(w http.ResponseWriter, r *http.Request, c caller) {
 	if iv == 0 {
 		iv = DefaultHeartbeat
 	}
-	writeJSON(w, agentproto.HeartbeatReply{IntervalSec: int(iv / time.Second), Stop: c.agent.Stopped})
+	reply := agentproto.HeartbeatReply{IntervalSec: int(iv / time.Second), Stop: c.agent.Stopped}
+	if o, ok := h.Updates[hb.Platform]; ok && o.Version != hb.Version {
+		reply.Update = &o
+	}
+	writeJSON(w, reply)
 }
 
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, c caller) {

@@ -67,7 +67,7 @@ func main() {
 }
 
 func usage() error {
-	return errors.New("usage: ssh-mcp serve|ca init|ca pubkey|token create|token list|token revoke|kill|unkill|audit keygen|audit verify|audit tail|policy check|console passwd|agent ca-init|agent token|agent list|agent revoke|agent stop|agent start|agent baseline|windows documents|windows verify|version")
+	return errors.New("usage: ssh-mcp serve|ca init|ca pubkey|token create|token list|token revoke|kill|unkill|audit keygen|audit verify|audit tail|policy check|console passwd|agent ca-init|agent token|agent list|agent revoke|agent stop|agent start|agent baseline|agent-release keygen|agent-release sign|windows documents|windows verify|version")
 }
 
 func run(args []string) error {
@@ -76,7 +76,7 @@ func run(args []string) error {
 	}
 	cmd, rest := args[0], args[1:]
 	sub := ""
-	if len(rest) > 0 && (cmd == "ca" || cmd == "token" || cmd == "audit" || cmd == "policy" || cmd == "console" || cmd == "windows" || cmd == "agent") {
+	if len(rest) > 0 && (cmd == "ca" || cmd == "token" || cmd == "audit" || cmd == "policy" || cmd == "console" || cmd == "windows" || cmd == "agent" || cmd == "agent-release") {
 		sub, rest = rest[0], rest[1:]
 	}
 	switch cmd + " " + sub {
@@ -84,6 +84,8 @@ func run(args []string) error {
 		return serve(rest)
 	case "agent ca-init", "agent token", "agent list", "agent revoke", "agent stop", "agent start", "agent baseline":
 		return agentCommand(sub, rest)
+	case "agent-release keygen", "agent-release sign":
+		return agentRelease(sub, rest)
 	case "windows documents":
 		return windowsDocuments(rest)
 	case "windows verify":

@@ -301,7 +301,9 @@ type Heartbeat struct {
 	// RootHelper reports that the root-report helper's socket exists.
 	RootHelper bool `json:"root_helper"`
 	// Sandbox is the agent's own report of what confines it.
-	Sandbox     string `json:"sandbox,omitempty"`
+	Sandbox string `json:"sandbox,omitempty"`
+	// Platform is GOOS/GOARCH, to pick the right update offer.
+	Platform    string `json:"platform,omitempty"`
 	ConfigError string `json:"config_error,omitempty"`
 }
 

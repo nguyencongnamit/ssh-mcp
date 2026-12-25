@@ -6,6 +6,7 @@
 # remove-target.sh.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
+systemctl disable --now ssh-mcp-agent-update.timer 2>/dev/null || true
 systemctl disable --now ssh-mcp-agent.service 2>/dev/null || true
 rm -f /etc/systemd/system/ssh-mcp-agent.service
 systemctl daemon-reload 2>/dev/null || true

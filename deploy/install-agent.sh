@@ -17,6 +17,8 @@
 #   PROXY=http://proxy.internal:3128   HTTPS proxy for the agent
 #   IDENTITY=auto|ec2|none             cloud identity at enrolment (default auto)
 #   UPLOAD_CA_FILE=./ca.pem            extra CA for an S3-compatible evidence store
+#   RELEASE_KEY_FILE=./release.pub     turn on self-update from releases signed by
+#                                      this key (ssh-mcp agent-release keygen)
 set -euo pipefail
 
 : "${AGENT_SHA256:?set AGENT_SHA256 to the expected agent checksum}"
@@ -56,6 +58,11 @@ journal='"journal": {"enabled": false},'
 if [ -n "${JOURNAL_HOURS:-}" ]; then
   journal=$(printf '"journal": {"enabled": true, "hours": %d, "max_mb": %d},' "$JOURNAL_HOURS" "${JOURNAL_MAX_MB:-64}")
 fi
+release=""
+if [ -n "${RELEASE_KEY_FILE:-}" ]; then
+  install -o root -g root -m 0644 "$RELEASE_KEY_FILE" /etc/ssh-mcp/agent-release.pub
+  release='"release_key": "/etc/ssh-mcp/agent-release.pub",'
+fi
 proxy=""
 [ -z "${PROXY:-}" ] || proxy=$(printf '"proxy": "%s",' "$PROXY")
 umask 022
@@ -65,7 +72,7 @@ cat > "$CONF.tmp" <<JSON
   "server_ca": "/etc/ssh-mcp/agent-ca.pem",
   "host": "$HOST_ID",
   "state_dir": "$STATE",
-  $proxy $upload_ca $journal
+  $proxy $upload_ca $release $journal
   "identity": "${IDENTITY:-auto}",
   "incident_mode": $INC,
   "memory_capture": $MEM
@@ -83,10 +90,14 @@ fi
 
 echo "==> service"
 install -o root -g root -m 0644 "$(dirname "$0")/ssh-mcp-agent.service" /etc/systemd/system/ssh-mcp-agent.service
+if [ -n "${RELEASE_KEY_FILE:-}" ]; then
+  install -o root -g root -m 0644 "$(dirname "$0")/ssh-mcp-agent-update.service" "$(dirname "$0")/ssh-mcp-agent-update.timer" /etc/systemd/system/
+fi
 rm -f /etc/ssh-mcp/agent.disabled
 if [ "${SKIP_START:-0}" != 1 ]; then
   systemctl daemon-reload
   systemctl enable --now ssh-mcp-agent.service
+  [ -z "${RELEASE_KEY_FILE:-}" ] || systemctl enable --now ssh-mcp-agent-update.timer
   sleep 3
   systemctl --no-pager --lines=5 status ssh-mcp-agent.service || true
 fi

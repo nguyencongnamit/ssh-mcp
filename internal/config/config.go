@@ -122,9 +122,22 @@ type Agents struct {
 	// parts), default evidence.s3. Use the same bucket in production; the
 	// test bed keeps a directory sink for the SSH route.
 	EvidenceS3 *evidence.S3 `yaml:"evidence_s3"`
+	// Updates are signed agent releases to offer (ssh-mcp agent
+	// release-sign prints one entry). Agents install only releases signed
+	// by the release key pinned on the host, and never older ones.
+	Updates []AgentUpdate `yaml:"updates"`
 	// SilentAfterMinutes raises an alert when an enrolled agent has not
 	// been seen for this long (default 15; 0 keeps the default, -1 off).
 	SilentAfterMinutes int `yaml:"silent_after_minutes"`
+}
+
+// AgentUpdate is one signed agent release.
+type AgentUpdate struct {
+	Platform string `yaml:"platform"` // linux/amd64
+	Version  string `yaml:"version"`
+	URL      string `yaml:"url"`
+	SHA256   string `yaml:"sha256"`
+	Sig      string `yaml:"sig"`
 }
 
 // Load reads and validates a config file. Relative paths are resolved
@@ -226,6 +239,13 @@ func Load(path string) (*Config, error) {
 			return nil, errors.New("agents.heartbeat_minutes must be 1-60")
 		case a.SilentAfterMinutes < -1:
 			return nil, errors.New("agents.silent_after_minutes must be -1 (off) or more")
+		}
+		seen := map[string]bool{}
+		for i, u := range a.Updates {
+			if u.Platform == "" || u.Version == "" || !strings.HasPrefix(u.URL, "https://") || len(u.SHA256) != 64 || u.Sig == "" || seen[u.Platform] {
+				return nil, fmt.Errorf("agents.updates[%d]: needs platform (once each), version, https url, sha256 and sig", i)
+			}
+			seen[u.Platform] = true
 		}
 		if a.HeartbeatMinutes == 0 {
 			a.HeartbeatMinutes = 5
