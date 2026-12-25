@@ -84,16 +84,16 @@ jobs:
   presigned:
     name: Presigned evidence parts on an S3-compatible store
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with: { go-version-file: go.mod, cache: true }
-      - name: MinIO
+      - name: MinIO (built from pinned source)
         run: |
-          docker run -d --name s3it -p 127.0.0.1:19000:9000 -e MINIO_ROOT_USER=ci-evidence -e MINIO_ROOT_PASSWORD=ci-evidence-not-a-secret \
-            minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e server /data
+          docker build -q -t s3it testbed/s3
+          docker run -d --name s3it -p 127.0.0.1:19000:9000 -e MINIO_ROOT_USER=ci-evidence -e MINIO_ROOT_PASSWORD=ci-evidence-not-a-secret s3it server /data
           for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:19000/minio/health/live && break; sleep 1; done
           docker exec s3it sh -c 'mc alias set ci http://127.0.0.1:9000 ci-evidence ci-evidence-not-a-secret >/dev/null && mc mb ci/evidence'
       - name: A part URL writes only its own key, part and bytes; the sidecar is never overwritten

@@ -33,10 +33,10 @@ func winBed(t *testing.T) (*WinExecutor, *ca.CA, *ca.CA, string) {
 	tmp := t.TempDir()
 	root, _ := filepath.EvalSymlinks(tmp)
 	drive := filepath.Join(root, "c")
-	for _, d := range []string{`inetpub/logs/LogFiles/W3SVC1`, `windows/temp`, `users/admin`} {
+	for _, d := range []string{`inetpub/logs/logfiles/w3svc1`, `windows/temp`, `users/admin`} {
 		_ = os.MkdirAll(filepath.Join(drive, filepath.FromSlash(d)), 0o755)
 	}
-	_ = os.WriteFile(filepath.Join(drive, "inetpub/logs/LogFiles/W3SVC1/u_ex261225.log"), []byte("#Fields: date time\n2026-12-25 GET /\n2026-12-25 POST /upload.aspx\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(drive, "inetpub/logs/logfiles/w3svc1/u_ex261225.log"), []byte("#Fields: date time\n2026-12-25 GET /\n2026-12-25 POST /upload.aspx\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(drive, "users/admin/secret.txt"), []byte("not for you\n"), 0o644)
 	// In memory: Windows reports 0666 for any writable file, which the
 	// key file loader rightly refuses.

@@ -30,14 +30,16 @@ jobs:
         shell: powershell
         run: |
           go build -trimpath -o "$env:RUNNER_TEMP\ssh-mcp-agent.exe" ./cmd/ssh-mcp-agent
-          & "$env:RUNNER_TEMP\ssh-mcp-agent.exe" catalog
+          $cat = & "$env:RUNNER_TEMP\ssh-mcp-agent.exe" catalog
           if ($LASTEXITCODE -ne 0) { throw "catalog failed" }
+          if (($cat -join ',') -ne 'host_overview,list_dir,ps,read_file,tail_file') { throw "unexpected Windows catalog: $($cat -join ',')" }
           # A config the runner user owns (not Administrators/SYSTEM) is refused.
           $cfg = "$env:RUNNER_TEMP\agent.json"
           '{"server":"https://127.0.0.1:1","server_ca":"C:\\x.pem","host":"win-1"}' | Set-Content -Encoding ascii $cfg
           & icacls.exe $cfg /setowner "$env:USERNAME" | Out-Null
           & "$env:RUNNER_TEMP\ssh-mcp-agent.exe" check -config $cfg
           if ($LASTEXITCODE -eq 0) { throw "a config not owned by Administrators/SYSTEM was accepted" }
+          exit 0
       - name: Install IIS (for iis_overview)
         shell: powershell
         run: Install-WindowsFeature -Name Web-Server | Out-Null

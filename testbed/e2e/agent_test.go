@@ -139,7 +139,7 @@ func TestAgentImplantDetectionAndEvidence(t *testing.T) {
 	}
 	mc := func(args ...string) string {
 		t.Helper()
-		o, err := inSvc(t, "minio", "root", append([]string{"mc", "--insecure"}, args...)...)
+		o, err := inSvc(t, "minio", "minio", append([]string{"mc", "--insecure"}, args...)...)
 		if err != nil {
 			t.Fatalf("mc %v: %v\n%s", args, err, o)
 		}

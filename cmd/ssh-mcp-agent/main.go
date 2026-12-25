@@ -54,6 +54,9 @@ func run(args []string) (int, error) {
 		return 0, nil
 	case "catalog":
 		names := append([]string(nil), agentproto.Catalog...)
+		if runtime.GOOS == "windows" {
+			names = append([]string(nil), agent.WinTools...)
+		}
 		sort.Strings(names)
 		for _, n := range names {
 			fmt.Println(n)
