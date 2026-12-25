@@ -7,6 +7,11 @@
 # DOCKER_PROXY=1 also installs the read-only Docker proxy (docker_ps,
 # docker_logs). It needs the two unit files next to this script.
 #
+# ROOT_REPORT=1 installs the root helper for the runtime evidence tools
+# (net_connections, proc_detail, persistence, incident_snapshot). It needs
+# ssh-mcp-root-report.{socket,service} next to this script. Evidence tools
+# still need incident mode in the server's policy.
+#
 # Needs OpenSSH >= 8.2 (Include, ExposeAuthInfo). CI covers Amazon Linux 2023,
 # Ubuntu 22.04/24.04/26.04 and Debian 12. Amazon Linux 2 (OpenSSH 7.4, EOL) is refused.
 set -euo pipefail
@@ -114,6 +119,16 @@ if [ "${DOCKER_PROXY:-0}" = 1 ]; then
   if [ "${SKIP_RELOAD:-0}" != 1 ]; then
     systemctl daemon-reload
     systemctl enable --now ssh-mcp-docker-proxy.socket
+  fi
+fi
+
+if [ "${ROOT_REPORT:-0}" = 1 ]; then
+  echo "==> root helper"
+  here=$(cd "$(dirname "$0")" && pwd)
+  install -m 0644 "$here/ssh-mcp-root-report.socket" "$here/ssh-mcp-root-report.service" /etc/systemd/system/
+  if [ "${SKIP_RELOAD:-0}" != 1 ]; then
+    systemctl daemon-reload
+    systemctl enable --now ssh-mcp-root-report.socket
   fi
 fi
 

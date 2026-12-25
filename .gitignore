@@ -8,4 +8,6 @@
 *.db-wal
 *.db-shm
 /testbed/target/bootstrap-target.sh
+/testbed/target/ssh-mcp-root-report.socket
+/testbed/target/ssh-mcp-root-report.service
 /testbed/bastion/authorized_keys

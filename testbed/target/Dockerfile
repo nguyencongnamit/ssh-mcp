@@ -16,11 +16,11 @@ RUN set -eu; \
     mkdir -p /run/sshd \
     && rm -f /etc/ssh/ssh_host_* && ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
 # The real production bootstrap, unmodified, on Ubuntu's stock sshd_config.
-COPY ssh-mcp-ca.pub ssh-mcp-helper bootstrap-target.sh /tmp/bootstrap/
+COPY ssh-mcp-ca.pub ssh-mcp-helper bootstrap-target.sh ssh-mcp-root-report.socket ssh-mcp-root-report.service /tmp/bootstrap/
 RUN CA_PUBKEY="$(cat /tmp/bootstrap/ssh-mcp-ca.pub)" \
     HELPER_SRC=/tmp/bootstrap/ssh-mcp-helper \
     HELPER_SHA256="$(sha256sum /tmp/bootstrap/ssh-mcp-helper | cut -d' ' -f1)" \
-    SKIP_RELOAD=1 bash /tmp/bootstrap/bootstrap-target.sh && rm -rf /tmp/bootstrap
+    ROOT_REPORT=1 SKIP_RELOAD=1 bash /tmp/bootstrap/bootstrap-target.sh && rm -rf /tmp/bootstrap
 COPY 10-testbed.conf /etc/ssh/sshd_config.d/10-testbed.conf
 # OpenSSH 9.8+ penalises a source address after failed logins. The attack
 # suite fails logins on purpose from one address, which would then lock out
@@ -41,4 +41,7 @@ RUN mkdir -p /var/log/app /etc/app \
  && ln -s /root/canary /var/log/app/link-to-root \
  && ln -s /etc/app/.env /var/log/app/link-to-env \
  && ln -s /etc/app/app.conf /var/log/app/link-to-conf
-CMD ["/usr/sbin/sshd", "-D", "-e"]
+# No systemd in the container: the entrypoint starts the root helper the way
+# its unit would (as root, on /run/ssh-mcp/root.sock), then sshd.
+COPY entrypoint.sh /usr/local/sbin/testbed-entrypoint
+CMD ["/usr/local/sbin/testbed-entrypoint"]

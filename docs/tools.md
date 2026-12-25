@@ -17,11 +17,15 @@ returns redacted text inside an untrusted-data fence.
 | `list_dir` | live | `readdir` in the helper | `path`, ≤ 1000 entries |
 | `docker_ps` | live | read-only Docker proxy, `GET /containers` | `all`; returns id, names, image, state, status, created, ports only |
 | `docker_logs` | live | read-only Docker proxy, `GET /containers/{id}/logs` (never follow) | `container` (validated), `lines` ≤ 2000, `since_seconds` ≤ 7 d |
+| `net_connections` | root helper | `/proc/net/{tcp,tcp6,udp,udp6}` + every process's fds | none; every socket with PID, process and user |
 | `sandbox_exec` | sandbox | `/bin/sh -c` inside bubblewrap | `command`; mirror at `/targets/<host-id>`, read-only; 30 s, 256 KiB output |
 
 Adding a live tool means adding a schema in `internal/protocol`, a fixed argv
 in `internal/helper`, and attack tests. No tool accepts a raw command for a
 target.
+
+Tools marked *root helper* need hosts bootstrapped with `ROOT_REPORT=1`;
+see [Runtime evidence](#runtime-evidence).
 
 Windows hosts run a different set of fixed documents for the same tool
 names, plus Windows-only tools (`event_log`, `services`, `scheduled_tasks`,
@@ -48,3 +52,39 @@ only `agent-ro` can open. The proxy:
 Log output passes through the same redaction and untrusted-data fence as
 every other tool. CI installs the proxy with the real bootstrap and units on
 a host with Docker and probes it (`.github/workflows/docker-proxy.yml`).
+
+## Runtime evidence
+
+Everything above runs as `agent-ro`, which cannot see other users'
+processes, root's crontab, `authorized_keys` or memory. During an incident
+that is exactly what you need, and it is lost when someone reboots the
+host. The runtime evidence tools read it through the **root helper**
+(`ssh-mcp-helper --root-report`), on hosts bootstrapped with
+`ROOT_REPORT=1`; elsewhere they answer "not enabled on this host".
+
+The root helper is a separate, single-purpose service, modelled on the
+Docker proxy:
+
+- systemd runs it as root with four capabilities (`CAP_DAC_READ_SEARCH`,
+  `CAP_SYS_PTRACE`, `CAP_NET_ADMIN`, `CAP_NET_RAW`), a read-only file
+  system, no `AF_INET`/`AF_INET6` sockets and a system-call filter
+  (`deploy/ssh-mcp-root-report.service`);
+- it listens on `/run/ssh-mcp/root.sock`, mode 0660, group `agent-ro`,
+  and checks the peer's uid itself (`SO_PEERCRED`);
+- a request is one typed JSON line: a tool name and validated arguments
+  (a PID, a day count, an hour count, a reason). There is no command, path
+  or pattern argument;
+- the request carries the session's CA-signed certificate, which the root
+  helper verifies again;
+- each request runs in a fresh child process under the helper's own
+  seccomp filter (no network sockets, no `ptrace`, no mounts, no namespace
+  or file system changes, no `io_uring`). The child drops every
+  capability once it has read what it needs, before it formats or sends
+  anything.
+
+| Tool | Returns | Arguments |
+|---|---|---|
+| `net_connections` | every TCP/UDP socket: protocol, state, local and remote address, owning PID, process name and user; established first | none |
+
+Output passes through the same redaction and untrusted-data fence as every
+other tool.

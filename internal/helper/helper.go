@@ -21,6 +21,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +65,12 @@ type Helper struct {
 	// DockerSocket is the read-only Docker proxy socket (default
 	// dockerproxy.DefaultListen). The helper never opens the Docker socket.
 	DockerSocket string
+	// RootSocket is the root helper's socket (default
+	// protocol.DefaultRootSocket), for the runtime evidence tools.
+	RootSocket string
+	// AuthInfo is the session's SSH_USER_AUTH content; the root helper
+	// re-verifies the certificate in it.
+	AuthInfo []byte
 }
 
 // New returns a Helper with production settings.
@@ -98,6 +105,14 @@ func (h *Helper) Run(ctx context.Context, line string, out io.Writer) error {
 	args, err := protocol.Normalize(req.Tool, req.Args)
 	if err != nil {
 		return err
+	}
+	if protocol.IsRootTool(req.Tool) {
+		// Re-encode the normalised arguments: only validated values go on.
+		norm, err := json.Marshal(args)
+		if err != nil {
+			return err
+		}
+		return h.rootCall(ctx, out, req.Tool, norm)
 	}
 	w := newCapWriter(out, protocol.MaxFileBytes)
 	defer w.finish()

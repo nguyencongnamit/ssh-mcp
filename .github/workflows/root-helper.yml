@@ -1,0 +1,62 @@
+name: Root helper
+
+# Installs the root helper with the real bootstrap script and the real
+# systemd units on a runner, then probes it as agent-ro the way the helper
+# does (testbed/rootprobe): it must see what agent-ro cannot, refuse every
+# other user, and keep the unit's hardening.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # feat/** too, so a pull request stacked on a feature branch gets CI.
+    branches: [main, 'feat/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  root:
+    name: Root helper on a real host
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Bootstrap with ROOT_REPORT=1
+        run: |
+          sudo apt-get install -y -qq openssh-server >/dev/null
+          CGO_ENABLED=0 go build -trimpath -o /tmp/ssh-mcp-helper ./cmd/ssh-mcp-helper
+          go build -o /tmp/rootprobe ./testbed/rootprobe
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/ca
+          sudo CA_PUBKEY="$(cat /tmp/ca.pub)" HELPER_SRC=/tmp/ssh-mcp-helper \
+               HELPER_SHA256="$(sha256sum /tmp/ssh-mcp-helper | cut -d' ' -f1)" \
+               ROOT_REPORT=1 bash deploy/bootstrap-target.sh
+          systemctl status ssh-mcp-root-report.socket --no-pager
+          # The probe signs with the throwaway test CA, as agent-ro.
+          sudo install -o agent-ro -m 0600 /tmp/ca /tmp/probe-ca
+          sudo install -m 0755 /tmp/rootprobe /usr/local/bin/rootprobe
+      - name: net_connections sees every process's sockets
+        run: |
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool net_connections | tee /tmp/net.txt
+          grep -E 'LISTEN .*:22 .*/sshd/root' /tmp/net.txt || { echo "::error::sshd's listener and owner not shown"; exit 1; }
+          # agent-ro alone cannot name the owner of a root socket.
+          if sudo -u agent-ro ss -tlnp | grep -q 'sshd'; then echo "::error::agent-ro already sees root's processes; test proves nothing"; exit 1; fi
+      - name: Other users and bad certificates are refused
+        run: |
+          if sudo -u nobody rootprobe -ca /tmp/probe-ca -tool net_connections; then
+            echo "::error::another user reached the root helper"; exit 1
+          fi
+          ssh-keygen -q -t ed25519 -N '' -f /tmp/other-ca
+          sudo install -o agent-ro -m 0600 /tmp/other-ca /tmp/probe-other-ca
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-other-ca -tool net_connections; then
+            echo "::error::a certificate from another CA was accepted"; exit 1
+          fi
+      - name: Unit hardening score
+        if: always()
+        run: systemd-analyze security ssh-mcp-root-report.service --no-pager | tail -3
+      - name: Logs on failure
+        if: failure()
+        run: sudo journalctl -u ssh-mcp-root-report.service -u ssh-mcp-root-report.socket --no-pager | tail -80

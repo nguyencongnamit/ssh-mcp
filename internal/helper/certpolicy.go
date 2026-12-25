@@ -26,6 +26,16 @@ const PathsExtension = "ssh-mcp-paths@ssh-mcp"
 // signature is re-verified against caKeys, so a forged or substituted file
 // cannot widen access.
 func CertPolicy(authInfo, caKeys []byte) (*pathpolicy.Policy, error) {
+	cert, err := VerifyCert(authInfo, caKeys)
+	if err != nil {
+		return nil, err
+	}
+	return policyFromCert(cert)
+}
+
+// VerifyCert finds the certificate in authInfo (SSH_USER_AUTH content) and
+// verifies its signature, validity window and signing CA against caKeys.
+func VerifyCert(authInfo, caKeys []byte) (*ssh.Certificate, error) {
 	var cert *ssh.Certificate
 	sc := bufio.NewScanner(bytes.NewReader(authInfo))
 	for sc.Scan() {
@@ -76,6 +86,10 @@ func CertPolicy(authInfo, caKeys []byte) (*pathpolicy.Policy, error) {
 	if err := checker.CheckCert(cert.ValidPrincipals[0], cert); err != nil {
 		return nil, fmt.Errorf("certificate: %w", err)
 	}
+	return cert, nil
+}
+
+func policyFromCert(cert *ssh.Certificate) (*pathpolicy.Policy, error) {
 	js, ok := cert.Permissions.Extensions[PathsExtension]
 	if !ok {
 		return nil, errors.New("certificate carries no path policy")

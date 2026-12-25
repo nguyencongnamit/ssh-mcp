@@ -9,7 +9,7 @@ echo "==> building linux/$ARCH binaries"
 
 rm -rf server/etc state && mkdir -p server/etc state
 cp etc-template/* server/etc/
-cp ../deploy/bootstrap-target.sh target/
+cp ../deploy/bootstrap-target.sh ../deploy/ssh-mcp-root-report.socket ../deploy/ssh-mcp-root-report.service target/
 go run ../cmd/ssh-mcp audit keygen -out server/etc/audit.key
 CONSOLE_PW=$(openssl rand -base64 18)
 echo "$CONSOLE_PW" > state/console.password

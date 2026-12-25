@@ -48,6 +48,15 @@ var KnownTools = []string{
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
+	protocol.ToolNetConnections,
+}
+
+// linuxRootHint tells a caller what to use on Windows instead of a Linux
+// runtime evidence tool.
+var linuxRootHint = map[string]string{
+	protocol.ToolNetConnections: "use listening_ports (it lists established connections with their process on Windows)",
+	protocol.ToolProcDetail:     "use ps (path, owner, parent and command line on Windows)",
+	protocol.ToolPersistence:    "use autoruns, scheduled_tasks and services",
 }
 
 // Windows-only tools (fixed SSM documents, see internal/winssm).
@@ -136,6 +145,9 @@ func (s *Server) MCPServer() *mcp.Server {
 			"Labels, commands, environment and mounts are never returned."}, liveTool[DockerPSArgs](s, protocol.ToolDockerPS))
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolDockerLogs, Annotations: ro,
 		Description: "Recent logs of one container (stdout and stderr, never follow) on hosts that enable the read-only Docker proxy."}, liveTool[DockerLogsArgs](s, protocol.ToolDockerLogs))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolNetConnections, Annotations: ro,
+		Description: "Linux hosts with the root helper: every TCP/UDP socket (established, listening, other) with local and remote " +
+			"address, state, and the owning PID, process name and user, for every user's processes (read from /proc by the root helper)."}, liveTool[HostArgs](s, protocol.ToolNetConnections))
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Linux hosts: run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +
@@ -492,6 +504,9 @@ func liveTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 			return refused, nil, nil
 		}
 		if cc.host.IsWindows() {
+			if hint, ok := linuxRootHint[tool]; ok {
+				return s.refuse(ctx, cc, tool+" is Linux-only; on Windows "+hint), nil, nil
+			}
 			return s.runWindows(ctx, cc, tool, raw), nil, nil
 		}
 		// Validate here too, so bad arguments never leave the server.
