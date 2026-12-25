@@ -130,6 +130,11 @@ Linux (`deploy/ssh-mcp-agent.service`):
 - `User=agent-ro`, no capabilities (`CapabilityBoundingSet=`), `NoNewPrivileges`;
 - `ProtectSystem=strict` (writable: its `StateDirectory` only), `ProtectHome=read-only`, `PrivateTmp`, `PrivateDevices`;
 - `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`, `SocketBindDeny=any`;
+- `listen()`, `accept()` and `accept4()` refused by seccomp. `SocketBindDeny` needs systemd
+  built with BPF support; Ubuntu 24.04 ships without it (`systemctl --version` shows
+  `-BPF_FRAMEWORK`), where it is silently ignored. The seccomp rule holds on every systemd, so
+  no TCP server either way; the agent logs what holds (`bind=refused|allowed`). Where bind is
+  allowed, a UDP socket could still be bound: keep the host firewall's inbound default deny;
 - `SystemCallFilter=@system-service` without `@privileged @debug @mount @module @raw-io @reboot @swap @clock`, denied calls fail with `EPERM`;
 - `CPUQuota=25%`, `MemoryMax=256M`;
 - `RestartPreventExitStatus=3`: stopped, revoked or disabled agents stay down.

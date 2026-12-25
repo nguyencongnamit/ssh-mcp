@@ -56,6 +56,12 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @debug @mount @module @raw-io @reboot @swap @clock @cpu-emulation @obsolete
+# No TCP server either way: SocketBindDeny needs systemd built with BPF
+# (BPF_FRAMEWORK), and some distributions (Ubuntu 24.04) ship without it,
+# where it is silently a no-op. listen() and accept() are refused by seccomp,
+# which every systemd has. bind() itself stays allowed: ss binds its netlink
+# socket. The agent reports what holds in its log and heartbeat (bind=...).
+SystemCallFilter=~listen accept accept4
 SystemCallErrorNumber=EPERM
 Nice=10
 CPUQuota=25%

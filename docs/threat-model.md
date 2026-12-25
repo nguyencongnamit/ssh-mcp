@@ -106,8 +106,9 @@ get if it is the attacker".
 **What the agent can never do, whoever sends the task:** run anything outside
 its compiled-in catalog (no exec, shell, script, download-and-run or plugins;
 tested), read outside the host's floor, read what `agent-ro` cannot (except the
-root helper's fixed reports), listen on a port (`SocketBindDeny=any`, tested
-under the real unit), gain capabilities (`NoNewPrivileges`, empty bounding set),
+root helper's fixed reports), listen on a port (`listen`/`accept` refused by
+seccomp on every systemd, plus `SocketBindDeny=any` where systemd has BPF
+support; tested under the real unit), gain capabilities (`NoNewPrivileges`, empty bounding set),
 write outside its state directory, or upload anywhere but the one presigned
 key. Its own configuration is root-owned; it refuses to run as root.
 
