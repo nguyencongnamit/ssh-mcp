@@ -66,6 +66,13 @@ type Config struct {
 		Listen       string `yaml:"listen"`
 		User         string `yaml:"user"`
 		PasswordHash string `yaml:"password_hash"` // ssh-mcp console passwd
+		// Access replaces Basic auth with a verified Cloudflare Access
+		// assertion on every request (the console checks it itself).
+		Access *struct {
+			TeamDomain    string   `yaml:"team_domain"`
+			AUD           string   `yaml:"aud"`
+			AllowedEmails []string `yaml:"allowed_emails"`
+		} `yaml:"access"`
 		// Timezone for dates in the UI, e.g. Asia/Ho_Chi_Minh (default: server local).
 		Timezone string `yaml:"timezone"`
 	} `yaml:"console"`
@@ -193,8 +200,8 @@ func Load(path string) (*Config, error) {
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return nil, errors.New("tls needs both cert_file and key_file")
 	}
-	if c.Console.Listen != "" && (c.Console.User == "" || c.Console.PasswordHash == "") {
-		return nil, errors.New("console.listen needs console.user and console.password_hash (ssh-mcp console passwd)")
+	if c.Console.Listen != "" && c.Console.Access == nil && (c.Console.User == "" || c.Console.PasswordHash == "") {
+		return nil, errors.New("console.listen needs console.user and console.password_hash (ssh-mcp console passwd), or console.access")
 	}
 	switch c.Sandbox.Cgroups {
 	case "":

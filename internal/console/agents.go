@@ -100,7 +100,7 @@ func (c *Console) agentToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown host: join tokens are for hosts in the inventory", http.StatusBadRequest)
 		return
 	}
-	tok, err := c.Store.CreateJoinToken(r.Context(), host, "console:"+c.User, time.Hour)
+	tok, err := c.Store.CreateJoinToken(r.Context(), host, c.actor(r.Context()), time.Hour)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -115,7 +115,7 @@ func (c *Console) agentRevoke(r *http.Request) (string, error) {
 	if c.AgentAdmin == nil || host == "" {
 		return "", errors.New("agents are off")
 	}
-	return "/agents", c.AgentAdmin.Revoke(r.Context(), host, "console:"+c.User)
+	return "/agents", c.AgentAdmin.Revoke(r.Context(), host, c.actor(r.Context()))
 }
 
 func (c *Console) agentStop(stop bool) func(r *http.Request) (string, error) {
@@ -124,7 +124,7 @@ func (c *Console) agentStop(stop bool) func(r *http.Request) (string, error) {
 		if c.AgentAdmin == nil || host == "" {
 			return "", errors.New("agents are off")
 		}
-		return "/agents", c.AgentAdmin.Stop(r.Context(), host, "console:"+c.User, stop)
+		return "/agents", c.AgentAdmin.Stop(r.Context(), host, c.actor(r.Context()), stop)
 	}
 }
 

@@ -20,6 +20,8 @@ All notable changes are documented here. The format follows
   (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
   releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service with a Go-only catalog
   subset, routed per call (the rest stays on SSM documents; needs a manual test). See [docs/agent.md](docs/agent.md).
+- **Console behind Cloudflare Access** (`console.access`): the console verifies the Access assertion on every
+  request (signature, issuer, audience, expiry, allowed emails) instead of Basic auth; one sign-in.
 - **Routing** per host, tag or group (`routing:`; default agent → ssh → ssm_doc), `transport: agent` for
   hosts never reached over SSH, and route, available routes, last check-in and trust in `list_hosts` and the
   console. [docs/coverage.md](docs/coverage.md) lists every tool per route.

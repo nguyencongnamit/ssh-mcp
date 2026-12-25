@@ -49,6 +49,9 @@ type Console struct {
 	Inventory    inventory.Source
 	User         string
 	PasswordHash string // bcrypt
+	// Access, when set, replaces Basic auth: every request must carry a
+	// verified identity-aware proxy assertion (see AccessVerifier).
+	Access  *AccessVerifier
 	Version      string
 	Log          *slog.Logger
 	// Loc is the time zone dates are shown in (default: server local).
@@ -246,8 +249,12 @@ func initial(display, key string) string {
 
 // Handler builds the HTTP handler.
 func (c *Console) Handler() (http.Handler, error) {
-	if c.User == "" || c.PasswordHash == "" {
-		return nil, fmt.Errorf("console needs user and password_hash (ssh-mcp console passwd)")
+	if c.Access != nil {
+		if err := c.Access.Validate(); err != nil {
+			return nil, err
+		}
+	} else if c.User == "" || c.PasswordHash == "" {
+		return nil, fmt.Errorf("console needs user and password_hash (ssh-mcp console passwd), or access")
 	}
 	c.csrfKey = make([]byte, 32)
 	if _, err := rand.Read(c.csrfKey); err != nil {
@@ -305,6 +312,20 @@ func (c *Console) secure(h http.Handler) http.Handler {
 
 func (c *Console) auth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.Access != nil {
+			// No Basic challenge: the proxy signs the user in, and a
+			// request without its assertion did not come through it.
+			u, err := c.Access.User(r)
+			if err != nil {
+				if c.Log != nil {
+					c.Log.Warn("console: access assertion refused", "err", err, "remote", r.RemoteAddr)
+				}
+				http.Error(w, "sign in through the access proxy", http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+			return
+		}
 		u, p, ok := r.BasicAuth()
 		if !ok || !c.checkCredentials(u, p) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="ssh-mcp console", charset="UTF-8"`)
@@ -389,7 +410,7 @@ func (c *Console) checkPost(w http.ResponseWriter, r *http.Request) bool {
 
 func (c *Console) audit(ctx context.Context, tool, target, reason string) {
 	if _, err := c.Store.Append(ctx, store.Record{
-		Identity: "console:" + c.User, Tool: tool, Args: target, Decision: "admin", Reason: reason,
+		Identity: c.actor(ctx), Tool: tool, Args: target, Decision: "admin", Reason: reason,
 	}); err != nil && c.Log != nil {
 		c.Log.Error("audit console action", "err", err)
 	}
@@ -705,7 +726,7 @@ func (c *Console) decide(approve bool) func(r *http.Request) (string, error) {
 		if err != nil || id <= 0 {
 			return "", fmt.Errorf("bad request id")
 		}
-		a, err := c.Store.DecideApproval(r.Context(), id, "console:"+c.User, approve)
+		a, err := c.Store.DecideApproval(r.Context(), id, c.actor(r.Context()), approve)
 		if err != nil {
 			return "", err
 		}

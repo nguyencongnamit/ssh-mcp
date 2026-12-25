@@ -599,6 +599,9 @@ func serve(args []string) error {
 			Store: st, PolicyRef: polRef, Inventory: inv, Version: version, Log: log,
 			User: cfg.Console.User, PasswordHash: cfg.Console.PasswordHash, Tools: server.KnownTools,
 		}
+		if a := cfg.Console.Access; a != nil {
+			con.Access = &console.AccessVerifier{TeamDomain: a.TeamDomain, AUD: a.AUD, Emails: a.AllowedEmails}
+		}
 		con.Routes = router
 		if hub != nil {
 			con.AgentAdmin = hub
