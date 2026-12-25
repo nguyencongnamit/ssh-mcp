@@ -107,6 +107,12 @@ No tool sends a raw command to a target. Full reference: [docs/tools.md](docs/to
 [docs/windows.md](docs/windows.md). For a host you think is compromised,
 use [forensic mode](docs/forensics.md) on a snapshot instead (Windows or Linux disks).
 
+**Two ways to reach a machine.** Agentless over SSH (the default), or an opt-in
+[check-in agent](docs/agent.md) that connects out over HTTPS from hosts with no inbound
+path, with the same tools and guards. The server picks the route per host; see
+[which style to choose](docs/deployment.md#which-style-to-choose) and
+[coverage per route](docs/coverage.md).
+
 ## Admin console
 
 Built into the binary, on its own listener: live activity, refusals, per-call

@@ -663,7 +663,7 @@ func (h *Hub) heartbeat(w http.ResponseWriter, r *http.Request, c caller) {
 		iv = DefaultHeartbeat
 	}
 	reply := agentproto.HeartbeatReply{IntervalSec: int(iv / time.Second), Stop: c.agent.Stopped}
-	if o, ok := h.Updates[hb.Platform]; ok && o.Version != hb.Version {
+	if o, ok := h.Updates[hb.Platform]; ok && strings.TrimPrefix(o.Version, "v") != strings.TrimPrefix(hb.Version, "v") {
 		reply.Update = &o
 	}
 	writeJSON(w, reply)
