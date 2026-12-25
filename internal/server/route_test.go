@@ -103,3 +103,27 @@ func TestIncidentSnapshotOverAgentRoute(t *testing.T) {
 		t.Fatal("no evidence audit record")
 	}
 }
+
+func TestRecentActivityOnlyOverTheAgent(t *testing.T) {
+	// No route information (SSH only): refused.
+	h := newHarness(t)
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	if out, isErr := call(t, cs, ToolRecentActivity, map[string]any{"host": "web-staging"}); !isErr || !strings.Contains(out, "agent") || h.live.n() != 0 {
+		t.Fatalf("ssh-only server: %v %s", isErr, out)
+	}
+	rl := &routedLive{}
+	h = newHarnessWith(t, testPolicy, func(s *Server) { s.Live = rl })
+	cs, _ = h.session(t, h.tok["ops-bot"])
+	if out, isErr := call(t, cs, ToolRecentActivity, map[string]any{"host": "web-staging", "kind": "files"}); !isErr || rl.n() != 0 {
+		t.Fatalf("bad kind: %v %s", isErr, out)
+	}
+	if out, isErr := call(t, cs, ToolRecentActivity, map[string]any{"host": "web-staging", "hours": 6, "kind": "exec"}); isErr || rl.n() != 1 {
+		t.Fatalf("agent route: %v %s", isErr, out)
+	}
+	rl.mu.Lock()
+	got := rl.calls[0]
+	rl.mu.Unlock()
+	if got.Tool != ToolRecentActivity || !strings.Contains(string(got.Args), `"hours":6`) {
+		t.Fatalf("call %q", got)
+	}
+}

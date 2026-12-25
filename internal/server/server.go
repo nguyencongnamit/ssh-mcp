@@ -51,6 +51,7 @@ var KnownTools = []string{
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
 	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence, protocol.ToolIncidentSnapshot, protocol.ToolMemoryCapture,
+	ToolRecentActivity,
 }
 
 // linuxRootHint tells a caller what to use on Windows instead of a Linux
@@ -169,6 +170,11 @@ func (s *Server) MCPServer() *mcp.Server {
 			"at jobs, systemd units and timers changed in the last N days (and units enabled then), authorized_keys as " +
 			"SHA-256 fingerprints (never key bodies), /etc/ld.so.preload, sudoers.d listing, uid-0 accounts, and shell, " +
 			"loader and PAM start-up files changed in the window. Starts with a 'look first' list."}, liveTool[PersistenceArgs](s, protocol.ToolPersistence))
+	mcp.AddTool(ms, &mcp.Tool{Name: ToolRecentActivity, Annotations: ro,
+		Description: "Hosts with a check-in agent whose evidence journal is on (off by default, per host): process starts " +
+			"(pid, parent, uid, command line), new established TCP connections (addresses and uid) and logins recorded on " +
+			"the host over the last hours, so activity is visible after the process that caused it has gone. Polled once a " +
+			"second: very short-lived processes can be missed."}, s.recentActivity)
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolIncidentSnapshot, Annotations: ro,
 		Description: "Incident response, only on hosts in incident mode (policy incident_mode, with an expiry): collect " +
 			"runtime evidence into the server's evidence bucket - on Linux every process (proc_detail for each), " +
