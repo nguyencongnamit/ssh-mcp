@@ -65,6 +65,18 @@ CREATE TABLE IF NOT EXISTS tokens (
   expires TEXT NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS approvals (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  tool      TEXT NOT NULL,
+  host      TEXT NOT NULL,
+  requester TEXT NOT NULL,
+  reason    TEXT NOT NULL,
+  created   TEXT NOT NULL,
+  expires   TEXT NOT NULL,
+  state     TEXT NOT NULL,
+  approver  TEXT NOT NULL DEFAULT '',
+  decided   TEXT NOT NULL DEFAULT ''
+);
 `
 
 // GlobalKill is the kill-switch key that disables every identity.

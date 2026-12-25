@@ -87,6 +87,24 @@ jobs:
           grep -q 'runs a DELETED binary: /tmp/.ci-implant (deleted)' /tmp/summary.txt || { echo "::error::deleted binary not flagged"; exit 1; }
           tar -xzOf /tmp/snap.tgz firewall.txt | head -20
           (cd /tmp && mkdir -p snap && tar -xzf snap.tgz -C snap && cd snap && sha256sum -c MANIFEST.sha256)
+      - name: memory_capture under the real unit (MEMORY_CAPTURE=1, kcore stand-in)
+        run: |
+          # A stand-in for AVML that reads the first MiB of /proc/kcore: it
+          # proves the drop-in's capabilities reach the acquisition tool
+          # through NoNewPrivileges and the seccomp filter, without imaging
+          # the runner's memory.
+          printf '#!/bin/sh\n[ "$1 $2" = "--compress /dev/stdout" ] || exit 9\nexec head -c 1048576 /proc/kcore\n' > /tmp/kcore-avml
+          sudo CA_PUBKEY="$(cat /tmp/ca.pub)" HELPER_SRC=/tmp/ssh-mcp-helper \
+               HELPER_SHA256="$(sha256sum /tmp/ssh-mcp-helper | cut -d' ' -f1)" \
+               ROOT_REPORT=1 MEMORY_CAPTURE=1 AVML_SRC=/tmp/kcore-avml \
+               AVML_SHA256="$(sha256sum /tmp/kcore-avml | cut -d' ' -f1)" bash deploy/bootstrap-target.sh
+          sudo systemctl restart ssh-mcp-root-report.socket
+          systemctl show ssh-mcp-root-report.service -p CapabilityBoundingSet
+          if sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool memory_capture -args '{"reason":"CI-1 memory"}' -grant; then echo "::error::memory without approver accepted"; exit 1; fi
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool memory_capture -args '{"reason":"CI-1 memory"}' -grant -approver console:ci -out /tmp/mem.bin
+          test "$(stat -c %s /tmp/mem.bin)" = 1048576 || { echo "::error::kcore not read"; exit 1; }
+          # Other tools still drop the memory capabilities before reading.
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool net_connections >/dev/null
       - name: Other users and bad certificates are refused
         run: |
           if sudo -u nobody rootprobe -ca /tmp/probe-ca -tool net_connections; then

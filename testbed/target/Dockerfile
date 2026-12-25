@@ -16,11 +16,15 @@ RUN set -eu; \
     mkdir -p /run/sshd \
     && rm -f /etc/ssh/ssh_host_* && ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
 # The real production bootstrap, unmodified, on Ubuntu's stock sshd_config.
-COPY ssh-mcp-ca.pub ssh-mcp-helper bootstrap-target.sh ssh-mcp-root-report.socket ssh-mcp-root-report.service /tmp/bootstrap/
+# MEMORY_CAPTURE=1 with a stand-in for AVML (fake-avml.sh): a container has
+# no /proc/kcore to read.
+COPY ssh-mcp-ca.pub ssh-mcp-helper bootstrap-target.sh ssh-mcp-root-report.socket ssh-mcp-root-report.service ssh-mcp-root-report-memory.conf fake-avml.sh /tmp/bootstrap/
 RUN CA_PUBKEY="$(cat /tmp/bootstrap/ssh-mcp-ca.pub)" \
     HELPER_SRC=/tmp/bootstrap/ssh-mcp-helper \
     HELPER_SHA256="$(sha256sum /tmp/bootstrap/ssh-mcp-helper | cut -d' ' -f1)" \
-    ROOT_REPORT=1 SKIP_RELOAD=1 bash /tmp/bootstrap/bootstrap-target.sh && rm -rf /tmp/bootstrap
+    ROOT_REPORT=1 MEMORY_CAPTURE=1 AVML_SRC=/tmp/bootstrap/fake-avml.sh \
+    AVML_SHA256="$(sha256sum /tmp/bootstrap/fake-avml.sh | cut -d' ' -f1)" \
+    SKIP_RELOAD=1 bash /tmp/bootstrap/bootstrap-target.sh && rm -rf /tmp/bootstrap
 COPY 10-testbed.conf /etc/ssh/sshd_config.d/10-testbed.conf
 # OpenSSH 9.8+ penalises a source address after failed logins. The attack
 # suite fails logins on purpose from one address, which would then lock out

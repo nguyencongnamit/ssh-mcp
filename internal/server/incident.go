@@ -88,6 +88,74 @@ func (s *Server) incidentSnapshot(ctx context.Context, req *mcp.CallToolRequest,
 	return withServerNote(s.finish(ctx, cc, res.Summary, "0", nil), b.String()), nil, nil
 }
 
+// MemoryArgs for memory_capture.
+type MemoryArgs struct {
+	Host   string `json:"host" jsonschema:"host ID or Name tag"`
+	Reason string `json:"reason" jsonschema:"required: incident or ticket ID and why (3-200 characters); the approver sees it"`
+}
+
+func (a MemoryArgs) hostKey() string { return a.Host }
+
+const memoryTimeout = 4*time.Hour + 5*time.Minute
+
+// memoryCapture streams a physical memory image from the host to the
+// evidence sink. Each capture needs incident mode with memory_capture on
+// for the host and a second person's approval in the console: the first
+// call opens a request and is refused; once approved, the same call (same
+// host and reason) runs once.
+func (s *Server) memoryCapture(ctx context.Context, req *mcp.CallToolRequest, in MemoryArgs) (*mcp.CallToolResult, any, error) {
+	tool := protocol.ToolMemoryCapture
+	raw, err := helperArgs(in)
+	if err != nil {
+		return toolError(err.Error()), nil, nil
+	}
+	cc, refused := s.begin(ctx, req, tool, in.hostKey(), in)
+	if refused != nil {
+		return refused, nil, nil
+	}
+	if cc.host.IsWindows() {
+		return s.refuse(ctx, cc, "memory_capture is Linux-only; capture Windows memory with your EDR or a forensic image of the instance"), nil, nil
+	}
+	norm, verr := protocol.Normalize(tool, raw)
+	if verr != nil {
+		return s.refuse(ctx, cc, verr.Error()), nil, nil
+	}
+	a := norm.(*protocol.MemoryArgs)
+	inc := s.policy().IncidentFor(cc.host, tool, s.now())
+	if !inc.On {
+		return s.refuse(ctx, cc, inc.Reason), nil, nil
+	}
+	if s.Evidence == nil {
+		return s.refuse(ctx, cc, "no evidence sink is configured on this server (evidence: in the config)"), nil, nil
+	}
+	se, ok := s.Live.(StreamExecer)
+	if !ok {
+		return s.refuse(ctx, cc, "this server cannot receive evidence streams"), nil, nil
+	}
+	ap, _, err := s.Store.RequestApproval(ctx, tool, cc.host.ID, cc.id.Key(), a.Reason)
+	if err != nil {
+		return s.fail(ctx, cc, fmt.Errorf("approval: %w", err)), nil, nil
+	}
+	if ap.State != "approved" {
+		return s.refuse(ctx, cc, fmt.Sprintf("memory_capture needs a second person's approval: request #%d is waiting on the console's Approvals page until %s; call again with the same host and reason once it is approved",
+			ap.ID, ap.Expires.UTC().Format(time.RFC3339))), nil, nil
+	}
+	if err := s.Store.ConsumeApproval(ctx, ap.ID); err != nil {
+		return s.refuse(ctx, cc, err.Error()), nil, nil
+	}
+	g, _ := json.Marshal(protocol.Grant{Tool: tool, Reason: a.Reason, Until: inc.Until.Unix(), Call: cc.callID, Approver: ap.Approver})
+	norm2, _ := json.Marshal(a)
+	res, err := s.receive(ctx, cc, se, protocol.Request{Tool: tool, Args: norm2},
+		map[string]string{protocol.IncidentExtension: string(g)}, memoryTimeout, protocol.MaxMemoryBytes, false, "lime.snappy")
+	if err != nil {
+		return s.finish(ctx, cc, "", "", err), nil, nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "memory image (AVML, snappy-compressed LiME) approved by %s, request #%d\n", ap.Approver, ap.ID)
+	evidenceFooter(&b, res, inc.Ticket)
+	return withServerNote(s.finish(ctx, cc, "", "0", nil), b.String()), nil, nil
+}
+
 // withServerNote adds text the server wrote itself (object location and
 // hash) after the fenced host output, outside the fence and unredacted.
 func withServerNote(r *mcp.CallToolResult, note string) *mcp.CallToolResult {

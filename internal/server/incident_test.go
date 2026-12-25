@@ -234,3 +234,74 @@ incident_mode:
 		t.Fatal(out)
 	}
 }
+
+func TestMemoryCaptureTwoPersonRule(t *testing.T) {
+	dir := t.TempDir()
+	sl := &streamLive{payload: bytes.Repeat([]byte("EMiL"), 4096)}
+	until := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	pol := testPolicy + `
+incident_mode:
+  - { name: web, ids: [i-0aaaaaaaaaaaaaaa1], until: "` + until + `", memory_capture: true }
+`
+	h := newHarnessWith(t, pol, func(s *Server) { s.Live = sl; s.Evidence = &evidence.Dir{Path: dir} })
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	args := map[string]any{"host": "web-staging", "reason": "INC-0042 memory of web"}
+	ctx := context.Background()
+
+	out, isErr := call(t, cs, protocol.ToolMemoryCapture, args)
+	if !isErr || !strings.Contains(out, "second person's approval: request #1") || sl.n() != 0 {
+		t.Fatalf("first call: %s", out)
+	}
+	// Asking again does not open a second request, and does not run.
+	if out, _ = call(t, cs, protocol.ToolMemoryCapture, args); !strings.Contains(out, "request #1") || sl.n() != 0 {
+		t.Fatalf("second call: %s", out)
+	}
+	// The requester cannot approve; a console user can.
+	if _, err := h.st.DecideApproval(ctx, 1, "bot:ops-bot", true); err == nil {
+		t.Fatal("self approval")
+	}
+	if _, err := h.st.DecideApproval(ctx, 1, "console:alice", true); err != nil {
+		t.Fatal(err)
+	}
+	// An approval is bound to the reason.
+	if out, _ := call(t, cs, protocol.ToolMemoryCapture, map[string]any{"host": "web-staging", "reason": "INC-0042 other"}); !strings.Contains(out, "request #2") || sl.n() != 0 {
+		t.Fatalf("other reason: %s", out)
+	}
+	out, isErr = call(t, cs, protocol.ToolMemoryCapture, args)
+	if isErr || sl.n() != 1 || !strings.Contains(out, "approved by console:alice") || !strings.Contains(out, "state:  complete") || strings.Contains(out, "EMiL") {
+		t.Fatalf("approved call: %s", out)
+	}
+	var g protocol.Grant
+	_ = json.Unmarshal([]byte(sl.ext[protocol.IncidentExtension]), &g)
+	if g.Tool != protocol.ToolMemoryCapture || g.Approver != "console:alice" || g.Reason != "INC-0042 memory of web" {
+		t.Fatalf("grant %+v", g)
+	}
+	// Single use: the next call opens a new request.
+	if out, _ := call(t, cs, protocol.ToolMemoryCapture, args); !strings.Contains(out, "request #3") || sl.n() != 1 {
+		t.Fatalf("reuse: %s", out)
+	}
+}
+
+func TestMemoryCaptureNeedsMemoryIncidentMode(t *testing.T) {
+	sl := &streamLive{}
+	h := newHarnessWith(t, incidentPolicy(time.Now().Add(time.Hour).UTC().Format(time.RFC3339)), func(s *Server) {
+		s.Live = sl
+		s.Evidence = &evidence.Dir{Path: t.TempDir()}
+	})
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"host": "web-staging", "reason": "INC-0042 dump"}, "memory_capture: true"},
+		{map[string]any{"host": "web-staging"}, "reason"},
+		{map[string]any{"host": "iis-staging", "reason": "INC-0042 dump"}, "Linux-only"},
+	} {
+		if out, isErr := call(t, cs, protocol.ToolMemoryCapture, c.args); !isErr || !strings.Contains(out, c.want) {
+			t.Errorf("%v: %s", c.args, out)
+		}
+	}
+	if ap, _ := h.st.ListApprovals(context.Background(), 10); len(ap) != 0 || sl.n() != 0 {
+		t.Fatalf("refused calls opened requests or ran: %v", ap)
+	}
+}

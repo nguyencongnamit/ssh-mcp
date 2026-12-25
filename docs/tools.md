@@ -90,6 +90,7 @@ Docker proxy:
 | `proc_detail` | one process: executable path, a `deleted` flag and the SHA-256 of the running binary (read through `/proc/<pid>/exe`, so it works after the file was deleted), parent chain to PID 1, user, start time, command line (4 KiB), cwd, root, open file descriptors, its sockets, deleted mapped files, anonymous writable+executable mappings, and environment variable **names** | `pid` |
 | `persistence` | a "look first" list, then: uid-0 accounts and accounts with a login shell; `/etc/ld.so.preload`; `/etc/crontab`, `cron.d`, periodic jobs and their changes; every user crontab and at job; systemd units, timers, sockets and paths (system and per-user) changed in the window, and units enabled in the window; every `authorized_keys` line as type, **SHA-256 fingerprint**, comment and options (never the key); `sudoers.d` as a listing (never content); shell, loader (`ld.so.conf.d`), PAM and motd files changed in the window | `days` |
 | `incident_snapshot` | **incident mode only.** Stores one `tar.gz` in the evidence sink and returns its summary, URI and SHA-256. Linux: `processes.jsonl` (every process as `proc_detail` sees it), `net_connections`, `persistence`, kernel modules and taint, mounts, firewall rules (`nft list ruleset`, `iptables -S`, `ip6tables -S`), `who -a`, `last -n 50` and `lastlog`, files changed in the last N hours under a fixed list of trees (metadata only), `SUMMARY.txt` first and `MANIFEST.sha256` last. Windows: see below | `reason` (required), `hours` ≤ 168 (default 24), `days` ≤ 90 |
+| `memory_capture` | **incident mode with `memory_capture: true`, plus a second person's approval for every capture.** Linux only, off by default (`MEMORY_CAPTURE=1`). Streams an AVML image of physical memory (snappy-compressed LiME) straight to the evidence sink; returns the object URI and SHA-256, never memory contents | `reason` (required) |
 
 `persistence` reads a fixed list of places; the only argument is the day
 count. A file counts as changed if its mtime **or** ctime is in the
@@ -131,6 +132,28 @@ Windows snapshot needs an `s3` sink and an instance role allowed to
 `s3:PutObject` there. The output starts with a summary and a SHA-256 per
 section (computed on the host, after host-side redaction); the server
 reads back only that first part.
+
+### `memory_capture` and the two-person rule
+
+The first `memory_capture` call for a host and reason opens a request on
+the console's **Approvals** page and is refused with the request number.
+Someone signed in to the console (never the requesting identity) approves
+or rejects it; both are audited and alerted. The agent then repeats the
+same call. An approval is bound to one tool, host, requester and reason,
+can be used once, and lapses 30 minutes after it is given. It is used up
+when the capture starts, even if the capture then fails.
+
+The certificate's incident grant names the approver, and the root helper
+refuses a memory grant without one. Only for this request does the root
+helper keep `CAP_SYS_RAWIO` and `CAP_SYS_ADMIN` (from the
+`MEMORY_CAPTURE=1` drop-in). It starts the pinned AVML binary
+(`/usr/local/libexec/ssh-mcp-avml`, root-owned, checked against
+`AVML_SHA256` at install) with fixed arguments, then drops its own
+capabilities and relays the image in frames with a SHA-256 trailer. The
+image is capped at 256 GiB, and the capture at 3 hours on the host.
+
+The console has one login, so the "second person" is whoever holds it:
+give it to someone other than the people who run the agent.
 
 `proc_detail` opens `/proc/<pid>` once and reads everything through that
 directory descriptor, so a PID reused by another process mid-read cannot

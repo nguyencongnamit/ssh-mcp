@@ -1,0 +1,26 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}
+<div class="pagehead"><div><div class="kicker">// incident response</div><h1>Approvals</h1></div>
+<p class="sub right">memory_capture runs only after a second person approves it here</p></div>
+<section class="card flush">
+  <div class="cardhead pad"><div><h2>Memory capture requests</h2><p class="sub">Each approval allows one capture on one host, for the stated reason, within 30 minutes. The requester cannot approve their own request.</p></div></div>
+  {{if .List}}
+  <div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Host</th><th>Requested by</th><th>Reason</th><th>Asked</th><th>State</th><th class="r">Action</th></tr></thead><tbody>
+  {{range .List}}<tr>
+    <td class="num">{{.ID}}</td>
+    <td><a class="plain" href="/activity?{{q "host" .Host}}">{{.Host}}</a></td>
+    <td>{{template "who" (dict "Identity" .Requester "Display" "")}}</td>
+    <td>{{.Reason}}</td>
+    <td class="nowrap">{{since .Created}}</td>
+    <td>{{if eq .State "pending"}}<span class="status stopped"><span></span>Waiting</span><small class="muted block">open {{until .Expires}}</small>
+        {{else if eq .State "approved"}}<span class="status active"><span></span>Approved</span><small class="muted block">by {{.Approver}}, usable {{until .Expires}}</small>
+        {{else if eq .State "used"}}<span class="status active"><span></span>Used</span><small class="muted block">approved by {{.Approver}}</small>
+        {{else}}<span class="status stopped"><span></span>{{.State}}</span>{{if .Approver}}<small class="muted block">by {{.Approver}}</small>{{end}}{{end}}</td>
+    <td class="r">{{if .Open}}
+      <form method="post" action="/approvals/{{.ID}}/approve" class="inline" data-confirm="Approve one memory capture of {{.Host}} for {{.Requester}}? Reason: {{.Reason}}"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn danger sm">Approve</button></form>
+      <form method="post" action="/approvals/{{.ID}}/reject" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn tertiary sm">Reject</button></form>
+    {{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<div class="emptystate"><b>No requests</b><span>A memory_capture call on a host in incident mode opens one.</span></div>{{end}}
+</section>
+{{end}}{{end}}

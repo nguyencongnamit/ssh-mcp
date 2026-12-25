@@ -3,6 +3,12 @@
 package e2e
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -134,6 +140,77 @@ func TestMCPIncidentSnapshotRefusals(t *testing.T) {
 	}
 	out, isErr := call(t, session(t, "log-bot"), "incident_snapshot", map[string]any{"host": "web-1", "reason": "INC-0001 not mine"})
 	expect(t, "incident_snapshot as log-bot", out, true, isErr, []string{"refused"}, nil)
+}
+
+// consoleApprove approves request id through the real console, as a second
+// person would.
+func consoleApprove(t *testing.T, id string) {
+	t.Helper()
+	pw, err := os.ReadFile(filepath.Join(bedDir(t), "state", "console.password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path string, body url.Values) (int, string) {
+		req, _ := http.NewRequest(method, "http://127.0.0.1:18473"+path, strings.NewReader(body.Encode()))
+		req.SetBasicAuth("admin", strings.TrimSpace(string(pw)))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	code, page := do("GET", "/approvals", nil)
+	m := regexp.MustCompile(`name="csrf" value="([0-9a-f]{64})"`).FindStringSubmatch(page)
+	if code != 200 || m == nil || !strings.Contains(page, "/approvals/"+id+"/approve") {
+		t.Fatalf("approvals page %d", code)
+	}
+	if code, body := do("POST", "/approvals/"+id+"/approve", url.Values{"csrf": {m[1]}}); code != http.StatusSeeOther {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+}
+
+var requestRe = regexp.MustCompile(`request #([0-9]+) is waiting`)
+
+// memory_capture: refused until a second person approves in the console,
+// then streams the (fake) image to the sink, verified end to end.
+func TestMCPMemoryCapture(t *testing.T) {
+	cs := session(t, "ops-bot")
+	args := map[string]any{"host": "web-1", "reason": "INC-0001 e2e memory"}
+	out, isErr := call(t, cs, "memory_capture", args)
+	m := requestRe.FindStringSubmatch(out)
+	if !isErr || m == nil {
+		t.Fatalf("first call should open a request:\n%s", out)
+	}
+	consoleApprove(t, m[1])
+	out, isErr = call(t, cs, "memory_capture", args)
+	expect(t, "memory_capture", out, false, isErr, []string{"approved by console:admin", "state:  complete"}, []string{"testbed-fake-memory-image"})
+	o := objectRe.FindStringSubmatch(out)
+	if o == nil {
+		t.Fatalf("no object:\n%s", out)
+	}
+	img, err := exec.Command("sh", filepath.Join(bedDir(t), "target", "fake-avml.sh"), "--compress", "/dev/stdout").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(img)
+	if o[2] != hex.EncodeToString(sum[:]) {
+		t.Fatalf("reported %s, image is %x", o[2], sum)
+	}
+	got, _ := inServer(t, "sha256sum", o[1])
+	if strings.Fields(got)[0] != o[2] {
+		t.Fatalf("stored %q", got)
+	}
+	// Single use.
+	out, _ = call(t, cs, "memory_capture", args)
+	if requestRe.FindStringSubmatch(out) == nil {
+		t.Fatalf("approval reused:\n%s", out)
+	}
 }
 
 // Only agent-ro may open the root helper's socket.

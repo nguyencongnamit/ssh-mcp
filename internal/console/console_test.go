@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -215,5 +216,49 @@ func TestSafeBack(t *testing.T) {
 		if got := safeBack(in); got != want {
 			t.Errorf("safeBack(%q) = %q", in, got)
 		}
+	}
+}
+
+func TestApprovals(t *testing.T) {
+	ts, st := setup(t)
+	ctx := context.Background()
+	a, _, err := st.RequestApproval(ctx, "memory_capture", "i-0aaaaaaaaaaaaaaa1", "bot:ir-bot", "INC-0042 dump <b>x</b>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := get(t, ts, "/approvals", true)
+	if code != 200 || !strings.Contains(body, "INC-0042 dump &lt;b&gt;x&lt;/b&gt;") || !strings.Contains(body, "/approvals/1/approve") {
+		t.Fatalf("%d\n%s", code, body)
+	}
+	tok := csrf(t, ts)
+	if code := post(t, ts, fmt.Sprintf("/approvals/%d/approve", a.ID), url.Values{}, nil); code != http.StatusForbidden {
+		t.Fatalf("approve without csrf: %d", code)
+	}
+	if code := post(t, ts, fmt.Sprintf("/approvals/%d/approve", a.ID), url.Values{"csrf": {tok}}, map[string]string{"Sec-Fetch-Site": "cross-site"}); code != http.StatusForbidden {
+		t.Fatalf("cross-site approve: %d", code)
+	}
+	if code := post(t, ts, fmt.Sprintf("/approvals/%d/approve", a.ID), url.Values{"csrf": {tok}}, nil); code != http.StatusSeeOther {
+		t.Fatalf("approve: %d", code)
+	}
+	got, _ := st.GetApproval(ctx, a.ID)
+	if got.State != "approved" || !strings.HasPrefix(got.Approver, "console:") {
+		t.Fatalf("%+v", got)
+	}
+	// Decided once only; unknown and malformed IDs refused.
+	for _, p := range []string{fmt.Sprintf("/approvals/%d/reject", a.ID), "/approvals/999/approve", "/approvals/x/approve", "/approvals/-1/approve"} {
+		if code := post(t, ts, p, url.Values{"csrf": {tok}}, nil); code != http.StatusBadRequest && code != http.StatusNotFound {
+			t.Errorf("%s: %d", p, code)
+		}
+	}
+	// The decision is audited (and so alerted).
+	recs, _ := st.Since(ctx, 0, 50)
+	found := false
+	for _, r := range recs {
+		if r.Tool == "approve_capture" && r.Decision == "admin" && strings.Contains(r.Reason, "bot:ir-bot") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("approval not audited")
 	}
 }

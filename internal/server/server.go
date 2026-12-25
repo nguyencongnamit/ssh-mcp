@@ -49,7 +49,7 @@ var KnownTools = []string{
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
-	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence, protocol.ToolIncidentSnapshot,
+	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence, protocol.ToolIncidentSnapshot, protocol.ToolMemoryCapture,
 }
 
 // linuxRootHint tells a caller what to use on Windows instead of a Linux
@@ -169,6 +169,11 @@ func (s *Server) MCPServer() *mcp.Server {
 			"on Windows every read-only Windows tool plus changed files. Returns a summary, the object URI and its " +
 			"SHA-256; the archive never passes through you. reason (ticket ID and why) is required and audited; every " +
 			"call alerts."}, s.incidentSnapshot)
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolMemoryCapture, Annotations: ro,
+		Description: "Incident response, Linux, only on hosts whose incident mode allows memory_capture: stream a physical " +
+			"memory image (AVML) straight to the evidence bucket. Every capture needs a second person's approval in the " +
+			"console: the first call opens a request and is refused with its number; call again with the same host and " +
+			"reason once it is approved. Returns the object URI and SHA-256, never memory contents. Can take hours."}, s.memoryCapture)
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Linux hosts: run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +

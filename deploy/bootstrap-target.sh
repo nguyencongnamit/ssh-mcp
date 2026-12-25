@@ -12,6 +12,9 @@
 # ssh-mcp-root-report.{socket,service} next to this script. Evidence tools
 # still need incident mode in the server's policy.
 #
+# MEMORY_CAPTURE=1 (with ROOT_REPORT=1) also installs AVML for
+# memory_capture: AVML_SRC or AVML_URL, and AVML_SHA256. Off by default.
+#
 # Needs OpenSSH >= 8.2 (Include, ExposeAuthInfo). CI covers Amazon Linux 2023,
 # Ubuntu 22.04/24.04/26.04 and Debian 12. Amazon Linux 2 (OpenSSH 7.4, EOL) is refused.
 set -euo pipefail
@@ -122,10 +125,23 @@ if [ "${DOCKER_PROXY:-0}" = 1 ]; then
   fi
 fi
 
+if [ "${MEMORY_CAPTURE:-0}" = 1 ] && [ "${ROOT_REPORT:-0}" != 1 ]; then
+  echo "MEMORY_CAPTURE=1 needs ROOT_REPORT=1" >&2
+  exit 1
+fi
 if [ "${ROOT_REPORT:-0}" = 1 ]; then
   echo "==> root helper"
   here=$(cd "$(dirname "$0")" && pwd)
   install -m 0644 "$here/ssh-mcp-root-report.socket" "$here/ssh-mcp-root-report.service" /etc/systemd/system/
+  if [ "${MEMORY_CAPTURE:-0}" = 1 ]; then
+    : "${AVML_SHA256:?MEMORY_CAPTURE=1 needs AVML_SHA256}"
+    tmp=$(mktemp)
+    if [ -n "${AVML_SRC:-}" ]; then cp "$AVML_SRC" "$tmp"; else curl -fsSL --proto '=https' "${AVML_URL:?set AVML_SRC or AVML_URL}" -o "$tmp"; fi
+    echo "$AVML_SHA256  $tmp" | sha256sum -c - >/dev/null || { echo "AVML checksum mismatch" >&2; rm -f "$tmp"; exit 1; }
+    install -o root -g root -m 0755 "$tmp" /usr/local/libexec/ssh-mcp-avml; rm -f "$tmp"
+    install -d -m 0755 /etc/systemd/system/ssh-mcp-root-report.service.d
+    install -m 0644 "$here/ssh-mcp-root-report-memory.conf" /etc/systemd/system/ssh-mcp-root-report.service.d/memory.conf
+  fi
   if [ "${SKIP_RELOAD:-0}" != 1 ]; then
     systemctl daemon-reload
     systemctl enable --now ssh-mcp-root-report.socket

@@ -17,7 +17,7 @@ incident_mode:
   - { name: e2e-web-1, ticket: INC-0001, ids: [web-1], until: "$UNTIL", memory_capture: true }
   - { name: e2e-expired, ids: [web-2], until: "2026-01-01T00:00:00Z" }
 POLICY
-cp ../deploy/bootstrap-target.sh ../deploy/ssh-mcp-root-report.socket ../deploy/ssh-mcp-root-report.service target/
+cp ../deploy/bootstrap-target.sh ../deploy/ssh-mcp-root-report.socket ../deploy/ssh-mcp-root-report.service ../deploy/ssh-mcp-root-report-memory.conf target/
 go run ../cmd/ssh-mcp audit keygen -out server/etc/audit.key
 CONSOLE_PW=$(openssl rand -base64 18)
 echo "$CONSOLE_PW" > state/console.password
