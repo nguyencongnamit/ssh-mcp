@@ -9,15 +9,27 @@ import (
 
 func TestRuntimeEvidenceTools(t *testing.T) {
 	h := newHarness(t)
-	h.live.out = "tcp ESTABLISHED 10.0.0.5:443 203.0.113.9:4444 4242/app/www --password=hunter2fake\n"
+	h.live.out = "pid: 4242\nenv names: AWS_SECRET_ACCESS_KEY PATH\ncmdline: app --password=hunter2fake\n"
 	cs, _ := h.session(t, h.tok["ops-bot"])
 
-	out, isErr := call(t, cs, protocol.ToolNetConnections, map[string]any{"host": "web-staging"})
-	if isErr || h.live.n() != 1 || h.live.calls[0].Tool != protocol.ToolNetConnections {
-		t.Fatalf("net_connections: %v %s", h.live.calls, out)
+	out, isErr := call(t, cs, protocol.ToolProcDetail, map[string]any{"host": "web-staging", "pid": 4242})
+	if isErr || h.live.n() != 1 || string(h.live.calls[0].Args) != `{"pid":4242}` {
+		t.Fatalf("proc_detail: %v %s", h.live.calls, out)
 	}
 	if strings.Contains(out, "hunter2fake") || !strings.Contains(out, "untrusted-output") {
 		t.Fatalf("not redacted/fenced:\n%s", out)
+	}
+	if _, isErr := call(t, cs, protocol.ToolNetConnections, map[string]any{"host": "web-staging"}); isErr || h.live.calls[1].Tool != protocol.ToolNetConnections {
+		t.Fatal("net_connections not routed")
+	}
+	// Bad PIDs never leave the server.
+	for _, pid := range []int{0, -1, protocol.MaxPID + 1} {
+		if out, isErr := call(t, cs, protocol.ToolProcDetail, map[string]any{"host": "web-staging", "pid": pid}); !isErr {
+			t.Fatalf("pid %d accepted: %s", pid, out)
+		}
+	}
+	if h.live.n() != 2 {
+		t.Fatalf("refused calls reached the host: %d", h.live.n())
 	}
 	// Linux-only on Windows hosts, with a pointer to the Windows tool.
 	out, isErr = call(t, cs, protocol.ToolNetConnections, map[string]any{"host": "iis-staging"})
@@ -26,7 +38,7 @@ func TestRuntimeEvidenceTools(t *testing.T) {
 	}
 	// A narrow identity is not granted the tool.
 	cs2, _ := h.session(t, h.tok["log-bot"])
-	if _, isErr := call(t, cs2, protocol.ToolNetConnections, map[string]any{"host": "web-staging"}); !isErr {
-		t.Fatal("log-bot reached net_connections")
+	if _, isErr := call(t, cs2, protocol.ToolProcDetail, map[string]any{"host": "web-staging", "pid": 1}); !isErr {
+		t.Fatal("log-bot reached proc_detail")
 	}
 }

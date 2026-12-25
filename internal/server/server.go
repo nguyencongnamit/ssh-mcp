@@ -48,7 +48,7 @@ var KnownTools = []string{
 	ToolSandboxExec,
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
-	protocol.ToolNetConnections,
+	protocol.ToolNetConnections, protocol.ToolProcDetail,
 }
 
 // linuxRootHint tells a caller what to use on Windows instead of a Linux
@@ -148,6 +148,10 @@ func (s *Server) MCPServer() *mcp.Server {
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolNetConnections, Annotations: ro,
 		Description: "Linux hosts with the root helper: every TCP/UDP socket (established, listening, other) with local and remote " +
 			"address, state, and the owning PID, process name and user, for every user's processes (read from /proc by the root helper)."}, liveTool[HostArgs](s, protocol.ToolNetConnections))
+	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolProcDetail, Annotations: ro,
+		Description: "Linux hosts with the root helper: one process in depth - executable path and SHA-256 (also for a binary " +
+			"deleted from disk), parent chain to PID 1, user, start time, command line, cwd, open file descriptors, its " +
+			"sockets, deleted mapped files and environment variable NAMES (never values)."}, liveTool[ProcArgs](s, protocol.ToolProcDetail))
 	if s.Sandbox != nil && s.Mirrors != nil {
 		mcp.AddTool(ms, &mcp.Tool{Name: ToolSandboxExec, Annotations: ro,
 			Description: "Linux hosts: run a shell command (grep, awk, find, jq, sort, wc...) in an isolated, network-less " +
@@ -192,6 +196,12 @@ type PSArgs struct {
 	Host   string `json:"host" jsonschema:"host ID or Name tag"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"max rows (default 50, max 200; Windows default 100, max 500)"`
 	Cursor int    `json:"cursor,omitempty" jsonschema:"Windows hosts only: output page cursor"`
+}
+
+// ProcArgs for proc_detail.
+type ProcArgs struct {
+	Host string `json:"host" jsonschema:"host ID or Name tag"`
+	PID  int    `json:"pid" jsonschema:"process ID (integer), e.g. from ps or net_connections"`
 }
 
 // PageArgs selects a Windows host and an output page.
@@ -307,6 +317,7 @@ func (a DirArgs) hostKey() string        { return a.Host }
 func (a DockerPSArgs) hostKey() string   { return a.Host }
 func (a DockerLogsArgs) hostKey() string { return a.Host }
 func (a PageArgs) hostKey() string       { return a.Host }
+func (a ProcArgs) hostKey() string       { return a.Host }
 func (a EventLogArgs) hostKey() string   { return a.Host }
 func (a ServicesArgs) hostKey() string   { return a.Host }
 func (a TasksArgs) hostKey() string      { return a.Host }

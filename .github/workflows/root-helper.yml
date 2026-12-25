@@ -44,6 +44,17 @@ jobs:
           grep -E 'LISTEN .*:22 .*/sshd/root' /tmp/net.txt || { echo "::error::sshd's listener and owner not shown"; exit 1; }
           # agent-ro alone cannot name the owner of a root socket.
           if sudo -u agent-ro ss -tlnp | grep -q 'sshd'; then echo "::error::agent-ro already sees root's processes; test proves nothing"; exit 1; fi
+      - name: proc_detail reads a root process, environment names only
+        run: |
+          sudo env -i PATH=/usr/bin:/bin CI_SECRET_TOKEN=do-not-leak-4242 sleep 300 &
+          sleep 1
+          pid=$(pgrep -f '^sleep 300$' | head -1)
+          sudo -u agent-ro rootprobe -ca /tmp/probe-ca -tool proc_detail -args "{\"pid\":$pid}" | tee /tmp/proc.txt
+          grep -q "$(sha256sum /usr/bin/sleep | cut -d' ' -f1)" /tmp/proc.txt || { echo "::error::exe hash missing"; exit 1; }
+          grep -q 'CI_SECRET_TOKEN' /tmp/proc.txt || { echo "::error::env name missing"; exit 1; }
+          if grep -q 'do-not-leak-4242' /tmp/proc.txt; then echo "::error::environment value leaked"; exit 1; fi
+          # agent-ro alone cannot read another user's environment or exe.
+          if sudo -u agent-ro cat /proc/$pid/environ 2>/dev/null | grep -q CI_SECRET; then echo "::error::test proves nothing"; exit 1; fi
       - name: Other users and bad certificates are refused
         run: |
           if sudo -u nobody rootprobe -ca /tmp/probe-ca -tool net_connections; then

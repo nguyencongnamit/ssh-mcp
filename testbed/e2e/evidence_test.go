@@ -33,6 +33,19 @@ func TestMCPNetConnections(t *testing.T) {
 	expect(t, "net_connections not granted", out, true, isErr, []string{"refused"}, nil)
 }
 
+// proc_detail hashes the binary a root process really runs.
+func TestMCPProcDetail(t *testing.T) {
+	sum, err := inTarget(t, "root", "sha256sum", "/usr/sbin/sshd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := session(t, "ops-bot")
+	out, isErr := call(t, cs, "proc_detail", map[string]any{"host": "web-1", "pid": 1})
+	expect(t, "proc_detail", out, false, isErr, []string{"/usr/sbin/sshd", strings.Fields(sum)[0], "env names:", "user:"}, []string{"deleted:"})
+	out, isErr = call(t, cs, "proc_detail", map[string]any{"host": "web-1", "pid": 4194304})
+	expect(t, "proc_detail missing pid", out, true, isErr, []string{"no process"}, nil)
+}
+
 // Only agent-ro may open the root helper's socket.
 func TestRootSocketPermissions(t *testing.T) {
 	out, err := inTarget(t, "root", "stat", "-c", "%a %U %G", "/run/ssh-mcp/root.sock")

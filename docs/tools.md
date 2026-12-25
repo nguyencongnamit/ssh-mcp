@@ -18,6 +18,7 @@ returns redacted text inside an untrusted-data fence.
 | `docker_ps` | live | read-only Docker proxy, `GET /containers` | `all`; returns id, names, image, state, status, created, ports only |
 | `docker_logs` | live | read-only Docker proxy, `GET /containers/{id}/logs` (never follow) | `container` (validated), `lines` ≤ 2000, `since_seconds` ≤ 7 d |
 | `net_connections` | root helper | `/proc/net/{tcp,tcp6,udp,udp6}` + every process's fds | none; every socket with PID, process and user |
+| `proc_detail` | root helper | `/proc/<pid>/` through one directory descriptor | `pid` (integer, 1–4194304) |
 | `sandbox_exec` | sandbox | `/bin/sh -c` inside bubblewrap | `command`; mirror at `/targets/<host-id>`, read-only; 30 s, 256 KiB output |
 
 Adding a live tool means adding a schema in `internal/protocol`, a fixed argv
@@ -85,6 +86,12 @@ Docker proxy:
 | Tool | Returns | Arguments |
 |---|---|---|
 | `net_connections` | every TCP/UDP socket: protocol, state, local and remote address, owning PID, process name and user; established first | none |
+| `proc_detail` | one process: executable path, a `deleted` flag and the SHA-256 of the running binary (read through `/proc/<pid>/exe`, so it works after the file was deleted), parent chain to PID 1, user, start time, command line (4 KiB), cwd, root, open file descriptors, its sockets, deleted mapped files, anonymous writable+executable mappings, and environment variable **names** | `pid` |
+
+`proc_detail` opens `/proc/<pid>` once and reads everything through that
+directory descriptor, so a PID reused by another process mid-read cannot
+swap in a different process: the reads fail and the tool says so.
+Environment values never leave the root helper.
 
 Output passes through the same redaction and untrusted-data fence as every
 other tool.
