@@ -49,13 +49,37 @@ if ($hash -ne $AgentSha256.ToLowerInvariant()) { throw "agent checksum mismatch 
 New-Item -ItemType Directory -Force -Path (Split-Path $bin) | Out-Null
 Copy-Item -LiteralPath $AgentExe -Destination $bin -Force
 
-function Set-Acl-Exact([string] $path, [string[]] $grants) {
-  # Owner Administrators, inheritance off, exactly the listed grants.
-  & icacls.exe $path /inheritance:r /setowner '*S-1-5-32-544' | Out-Null
-  & icacls.exe $path /remove:g '*S-1-1-0' '*S-1-5-11' '*S-1-5-32-545' | Out-Null
-  foreach ($g in $grants) { & icacls.exe $path /grant:r $g | Out-Null }
-  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $path" }
+function Invoke-Icacls([string] $path, [string[]] $icaclsArgs) {
+  $out = & icacls.exe $path @icaclsArgs 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "icacls $($icaclsArgs -join ' ') failed on ${path}: $out" }
 }
+
+function Set-Acl-Exact([string] $path, [string[]] $grants) {
+  # Owner Administrators, inheritance off, exactly the listed grants. icacls
+  # takes one operation per call (/setowner cannot share a call with
+  # /inheritance), and every call is checked.
+  Invoke-Icacls $path @('/setowner', '*S-1-5-32-544')
+  Invoke-Icacls $path @('/inheritance:r')
+  foreach ($g in $grants) { Invoke-Icacls $path @('/grant:r', $g) }
+  Invoke-Icacls $path @('/remove:g', '*S-1-1-0', '*S-1-5-11', '*S-1-5-32-545')
+}
+
+Write-Host '==> service (virtual account, restricted SID, one privilege)'
+# Created first: the virtual account NT SERVICE\ssh-mcp-agent exists only
+# once its service does, and the ACLs below grant to it.
+if (Get-Service -Name $name -ErrorAction SilentlyContinue) { Stop-Service $name -ErrorAction SilentlyContinue; & sc.exe delete $name | Out-Null; Start-Sleep 2 }
+# New-Service, not sc.exe create: Windows PowerShell 5.1 drops the embedded
+# quotes of a native argument, which splits a binPath under Program Files.
+New-Service -Name $name -BinaryPathName "`"$bin`" run -config `"$conf\agent.json`"" `
+  -DisplayName 'ssh-mcp check-in agent (read-only, outbound only)' -StartupType Automatic | Out-Null
+& sc.exe config $name obj= $account start= delayed-auto | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "sc.exe config $name failed" }
+& sc.exe sidtype $name restricted | Out-Null
+& sc.exe privs $name SeChangeNotifyPrivilege | Out-Null
+# Exit code 3 (stopped, disabled or revoked) must not bring it back: restart
+# only on crashes, three times, then stay down.
+& sc.exe failure $name reset= 86400 actions= restart/15000/restart/60000// | Out-Null
+& sc.exe failureflag $name 0 | Out-Null
 
 Write-Host '==> configuration (Administrators and SYSTEM write; the service reads)'
 New-Item -ItemType Directory -Force -Path $conf | Out-Null
@@ -69,20 +93,15 @@ $cfg = [ordered]@{
 if ($Proxy) { $cfg.proxy = $Proxy }
 $cfg | ConvertTo-Json | Set-Content -Encoding ascii -LiteralPath (Join-Path $conf 'agent.json')
 
-Write-Host '==> service (virtual account, restricted SID, one privilege)'
-if (Get-Service -Name $name -ErrorAction SilentlyContinue) { Stop-Service $name -ErrorAction SilentlyContinue; & sc.exe delete $name | Out-Null; Start-Sleep 2 }
-& sc.exe create $name binPath= "`"$bin`" run -config `"$conf\agent.json`"" start= delayed-auto obj= $account DisplayName= 'ssh-mcp check-in agent (read-only, outbound only)' | Out-Null
-& sc.exe sidtype $name restricted | Out-Null
-& sc.exe privs $name SeChangeNotifyPrivilege | Out-Null
-# Exit code 3 (stopped, disabled or revoked) must not bring it back: restart
-# only on crashes, three times, then stay down.
-& sc.exe failure $name reset= 86400 actions= restart/15000/restart/60000// | Out-Null
-& sc.exe failureflag $name 0 | Out-Null
-
 Write-Host '==> state directory (the service only)'
 New-Item -ItemType Directory -Force -Path $state | Out-Null
-Set-Acl-Exact $state @('*S-1-5-18:(OI)(CI)F', "${account}:(OI)(CI)M")
+# Administrators own the directory, so they may rewrite its DACL even after
+# an earlier run closed it: open it to them for the token, then close it.
+# The agent deletes the token once used.
+Invoke-Icacls $state @('/grant:r', '*S-1-5-32-544:(OI)(CI)F')
 if ($JoinToken) { Set-Content -Encoding ascii -NoNewline -LiteralPath (Join-Path $state 'join-token') -Value $JoinToken }
+Set-Acl-Exact $state @('*S-1-5-18:(OI)(CI)F', "${account}:(OI)(CI)M")
+Invoke-Icacls $state @('/remove:g', '*S-1-5-32-544')
 
 Write-Host '==> firewall: no inbound for the agent binary'
 Get-NetFirewallRule -DisplayName 'ssh-mcp-agent: no inbound' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
