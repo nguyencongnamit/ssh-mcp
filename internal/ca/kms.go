@@ -64,6 +64,13 @@ func NewKMS(ctx context.Context, cfg KMSConfig) (*CA, error) {
 	return NewFromSigner(s)
 }
 
+// NewKMSSigner returns the KMS key as a crypto.Signer (ECDSA P-256,
+// SHA-256 digests), for other signatures than certificates, such as
+// check-in agent tasks.
+func NewKMSSigner(ctx context.Context, cfg KMSConfig) (crypto.Signer, error) {
+	return newKMSSigner(ctx, cfg, awsCLI)
+}
+
 func newKMSSigner(ctx context.Context, cfg KMSConfig, run func(context.Context, ...string) ([]byte, error)) (*kmsSigner, error) {
 	if !kmsKeyRe.MatchString(cfg.KeyID) || strings.HasPrefix(cfg.KeyID, "-") {
 		return nil, fmt.Errorf("ca_kms.key_id %q is not a KMS key reference", cfg.KeyID)

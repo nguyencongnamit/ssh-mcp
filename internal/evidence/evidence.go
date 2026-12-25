@@ -24,7 +24,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/protocol"
@@ -132,7 +131,7 @@ func (d *Dir) Put(_ context.Context, name string, r io.Reader, _ int64) (string,
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return "", err
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o400)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o400)
 	if err != nil {
 		return "", err
 	}

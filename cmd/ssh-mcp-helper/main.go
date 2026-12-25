@@ -169,32 +169,4 @@ func (stdio) Read(p []byte) (int, error)  { return os.Stdin.Read(p) }
 func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (stdio) Close() error                { return os.Stdout.Close() }
 
-func loadPolicy() (pathpolicy.Policy, error) {
-	fi, err := os.Stat(localPolicyFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return pathpolicy.Default(), nil
-	}
-	if err != nil {
-		return pathpolicy.Policy{}, err
-	}
-	if fi.Mode().Perm()&0o022 != 0 {
-		return pathpolicy.Policy{}, fmt.Errorf("%s is group/world-writable", localPolicyFile)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
-		return pathpolicy.Policy{}, fmt.Errorf("%s is not root-owned", localPolicyFile)
-	}
-	b, err := os.ReadFile(localPolicyFile)
-	if err != nil {
-		return pathpolicy.Policy{}, err
-	}
-	var p pathpolicy.Policy
-	if err := protocol.DecodeStrict(b, &p); err != nil {
-		return pathpolicy.Policy{}, err
-	}
-	// The built-in deny list always applies, even if the local file omits it.
-	p.Deny = append(p.Deny, pathpolicy.Default().Deny...)
-	if len(p.Allow) == 0 {
-		return pathpolicy.Policy{}, errors.New("allow list is empty")
-	}
-	return p, nil
-}
+func loadPolicy() (pathpolicy.Policy, error) { return helper.LoadFloor(localPolicyFile) }
