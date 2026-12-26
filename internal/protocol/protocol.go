@@ -110,9 +110,11 @@ type Request struct {
 }
 
 // WindowsAgentTools are the tools the Windows check-in agent runs itself
-// (Win32 calls only). Every other Windows tool stays on the SSM documents.
+// (Win32 and COM reads only). Only incident_snapshot stays on the SSM
+// documents.
 var WindowsAgentTools = []string{ToolHostOverview, ToolPS, ToolListDir, ToolReadFile, ToolTailFile,
-	ToolListeningPorts, ToolEventLog, ToolServices, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus}
+	ToolListeningPorts, ToolEventLog, ToolServices, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus,
+	ToolScheduledTasks, ToolIISOverview}
 
 // WindowsAgentPathTools take the Linux argument shapes on the Windows
 // agent; the other WindowsAgentTools take the SSM document parameters

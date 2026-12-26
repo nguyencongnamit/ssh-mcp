@@ -197,8 +197,8 @@ the host on the server.
 
 ## Windows status
 
-The Windows service runs most of the Windows catalog through Win32 calls only: no
-PowerShell, no WMI, no child process. Tested on Windows 11 ARM64 under the real service
+The Windows service runs the Windows catalog, except `incident_snapshot`, through Win32
+and COM calls only: no PowerShell, no WMI, no child process. Tested on Windows 11 ARM64 under the real service
 account; **Windows Server still needs a manual run.**
 
 | Tool | Win32 source | What the service account cannot read |
@@ -211,10 +211,12 @@ account; **Windows Server still needs a manual run.**
 | `autoruns` | registry Run/RunOnce, Winlogon, AppInit, LSA, IFEO; startup folders; non-default services | other users' hives and profiles: `unreadable` rows. WMI subscriptions: `not_collected` (SSM route) |
 | `local_accounts` | `NetUserEnum`, `NetLocalGroupGetMembers` (groups by SID), WTS sessions | sessions: refused for the virtual account (use `event_log` 4624/4634) |
 | `defender_status` | Defender registry keys; detections (1116, 1117) and configuration changes (5001, 5007, 5013) from its event channel | exclusions (SYSTEM only): `unreadable` |
+| `scheduled_tasks` | Task Scheduler COM interface (read methods only); it refuses a write-restricted caller, so the agent falls back to the task definitions in `System32\Tasks` (installer grant, below) | run history (`last_run`, `last_result`, `next_run`) on the file fallback; files Windows protects (owned by TrustedInstaller): `unreadable` |
+| `iis_overview` | `applicationHost.config` (installer grant when IIS is installed), `web.config` for the machine key check, `w3wp.exe` and its children from the process list | without the grant, the configuration: `unreadable`; worker command line (which names the pool) |
 | `read_file`, `tail_file`, `list_dir` | files, with the SSM documents' path checks plus a no-reparse-point walk; UTF-16 text is decoded and marked | paths outside `windows_paths` |
 
-`scheduled_tasks`, `iis_overview` and `incident_snapshot` stay on the SSM documents. A
-Windows host with `transport: agent` (no SSM) refuses those with the reason.
+`incident_snapshot` stays on the SSM documents. A Windows host with `transport: agent`
+(no SSM) refuses it with the reason.
 
 What the account cannot read is reported as a row, never dropped, so "no persistence
 found" and "could not look" are told apart.
@@ -232,6 +234,21 @@ logons, privilege use, process creation. That is read access to who logged on fr
 `-NoEventLogReaders` leaves it out, and the uninstaller removes it. The service SID is
 restricted (write-restricted token): reads use the account's groups, writes need the
 service SID itself.
+
+**Task definitions.** The Task Scheduler service refuses callers with a write-restricted
+token, which the agent's account is by design, so the installer grants
+`NT SERVICE\ssh-mcp-agent` read on `%windir%\System32\Tasks` and `scheduled_tasks` parses
+those files. They hold actions, triggers, principal, author (`created_by`, a name the
+redactor leaves alone) and registration date, but no run history: the output says so in
+its first line. Use `event_log` on `Microsoft-Windows-TaskScheduler/Operational` (when
+enabled) or Security 4698 (task created) for when a task ran or appeared. `-NoTaskRead`
+leaves the grant out; the uninstaller removes it.
+
+**IIS configuration.** When IIS is installed, the installer grants the account read on
+`%windir%\System32\inetsrv\config`. Secrets there are encrypted with a key only
+Administrators and SYSTEM can use, and `iis_overview` never prints a password attribute
+(only the pool identity and user name). `-NoIISConfig` leaves it out; run the installer
+again after installing IIS later.
 
 An agent that receives an authentic task for a tool it does not have (an older version)
 answers with a refusal naming the tool instead of letting the call time out.

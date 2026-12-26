@@ -20,8 +20,11 @@ All notable changes are documented here. The format follows
   (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
   releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
   Windows catalog through Win32 calls (processes with command line and user, sockets with owner, services,
-  event logs including Security through Event Log Readers, autoruns, local accounts, Defender, UTF-16 text
-  files), routed per call; scheduled tasks, IIS and the incident snapshot stay on SSM documents. An agent
+  event logs including Security through Event Log Readers, autoruns, local accounts, Defender, scheduled
+  tasks from the task definitions, IIS sites, pools and workers, UTF-16 text files), routed per call; the
+  incident snapshot stays on SSM documents. The installer grants the agent's account read on the task
+  definitions and, when IIS is installed, its configuration (`-NoTaskRead`, `-NoIISConfig`).
+  `scheduled_tasks` names the task author `created_by` on both routes (`author` was masked by redaction). An agent
   answers a task for a tool it does not have with a refusal instead of a timeout. See [docs/agent.md](docs/agent.md).
 - Redaction keeps fixed Windows event constants (`AuthenticationPackageName`, `ElevatedToken` and two
   more, only with known values) that the assignment rule used to mask.

@@ -51,7 +51,8 @@ heartbeat, diffed in the console) and a **silence alert** for hosts that stop ch
 | `autoruns` | ✓ | ✓ without WMI subscriptions; other users' hives `unreadable` | SSM-doc-root / agent service account |
 | `local_accounts` | ✓ | ✓ users and privileged groups; sessions refused to the account | SSM-doc-root / agent service account |
 | `defender_status` | ✓ | ✓ settings and detections; exclusions `unreadable` (SYSTEM only) | SSM-doc-root / agent service account |
-| `scheduled_tasks`, `iis_overview` | ✓ | ✗ | SSM-doc-root |
+| `scheduled_tasks` | ✓ | ✓ from the task files (installer grant): no run history; protected files `unreadable` | SSM-doc-root / agent service account |
+| `iis_overview` | ✓ | ✓ with the installer's read grant on the IIS configuration; worker command line `unreadable` | SSM-doc-root / agent service account |
 | `incident_snapshot` | ✓ | ✗ | SSM-doc-root |
 | `net_connections`, `proc_detail`, `persistence` | ✗ (Linux tools: use `listening_ports`, `ps`, `autoruns`) | ✗ | — |
 | `memory_capture` | ✗ | ✗ | — |

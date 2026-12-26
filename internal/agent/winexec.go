@@ -18,10 +18,9 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/winssm"
 )
 
-// The Windows agent runs the Windows catalog in Go, through Win32 calls
-// only: no PowerShell, no WMI, no process is started. The tools it does
-// not run (scheduled_tasks, iis_overview, incident_snapshot) stay on the
-// SSM document route: the server routes each call by tool
+// The Windows agent runs the Windows catalog in Go, through Win32 and
+// COM calls only: no PowerShell, no WMI, no process is started. The tool
+// it does not run (incident_snapshot) stays on the SSM document route: the server routes each call by tool
 // (route.Router.ChooseTool). Paths are checked against the
 // Windows path policy the certificate carries (WinPathsExtension), never
 // the Linux one. Paths take
@@ -40,6 +39,8 @@ type WinSys interface {
 	WinEvents
 	WinRegistry
 	WinAccounts
+	WinTasks
+	WinFiles
 }
 
 // WinExecutor is the Windows agent's executor.
@@ -201,6 +202,26 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 			return "", err
 		}
 		return formatDefender(e.Sys, e.Sys, atoiIn(p["MaxDetections"], 50, 1, 500), off), nil
+	case protocol.ToolScheduledTasks:
+		p, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		tasks, terr := e.Sys.Tasks()
+		var note string
+		if terr != nil {
+			note = "# the Task Scheduler refused the agent (" + terr.Error() + "): read from the task files, which hold no run history (last_run, last_result, next_run)"
+			tasks, terr = tasksFromFiles(e.Sys, orDefaultStr(e.Sys.Env("windir"), `C:\Windows`)+`\System32\Tasks`), nil
+		}
+		return formatTasks(tasks, terr, note, p["IncludeMicrosoft"] == "true", off), nil
+	case protocol.ToolIISOverview:
+		_, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		ps, _ := e.Sys.Processes()
+		svcs, _ := e.Sys.Services()
+		return formatIIS(e.Sys, e.Sys.Env, ps, svcs, off), nil
 	case protocol.ToolListDir:
 		var a protocol.DirArgs
 		if err := decodeArgs(t.Args, &a); err != nil {

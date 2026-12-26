@@ -49,7 +49,7 @@ hosts, and Linux-only tools (`journal`, `systemctl_status`, `failed_units`,
 | `list_dir` | `ssh-mcp-win-dir` | entries with size, modified and created time, attributes, reparse marker, `[denied]` marker; `sort` = name, modified, created |
 | `event_log` | `ssh-mcp-win-events` | one channel, ≤ 20 `ids`, `since`/`until` (UTC), `max_events` ≤ 500, `contains`; named event data as JSON |
 | `services` | `ssh-mcp-win-services` | state, start mode, path, account; `state` filter incl. `non-microsoft` |
-| `scheduled_tasks` | `ssh-mcp-win-tasks` | actions, triggers, principal, author, registration, last/next run |
+| `scheduled_tasks` | `ssh-mcp-win-tasks` | actions, triggers, principal, author (`created_by`), registration, last/next run |
 | `autoruns` | `ssh-mcp-win-autoruns` | Run keys (machine and loaded user hives), Winlogon, AppInit, LSA packages, IFEO debuggers, startup folders, WMI subscriptions, services outside System32 |
 | `local_accounts` | `ssh-mcp-win-accounts` | users, privileged group members, interactive and RDP sessions |
 | `defender_status` | `ssh-mcp-win-defender` | health, tamper protection, exclusions (preferences and registry), recent detections |

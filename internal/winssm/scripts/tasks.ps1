@@ -21,7 +21,7 @@ foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Sort-Object -
     })
     $info = $null; try { $info = Get-ScheduledTaskInfo -InputObject $t -ErrorAction Stop } catch { }
     Out-Json ([ordered]@{
-        path = $t.TaskPath + $t.TaskName; state = '' + $t.State; author = Get-Prop $t 'Author'; registered = Get-Prop $t 'Date'
+        path = $t.TaskPath + $t.TaskName; state = '' + $t.State; created_by = Get-Prop $t 'Author'; registered = Get-Prop $t 'Date'
         user = Get-Prop (Get-Prop $t 'Principal') 'UserId'; run_level = '' + (Get-Prop (Get-Prop $t 'Principal') 'RunLevel'); hidden = Get-Prop (Get-Prop $t 'Settings') 'Hidden'
         actions = $acts; triggers = $trig
         last_run = if ($info) { Get-UtcString $info.LastRunTime } else { $null }; last_result = if ($info) { $info.LastTaskResult } else { $null }

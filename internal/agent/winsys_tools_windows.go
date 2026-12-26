@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -669,3 +670,18 @@ func (Win32) Sessions() ([]WinSession, error) {
 	}
 	return out, nil
 }
+
+// --- files ----------------------------------------------------------------
+
+// ReadFileMax implements WinFiles: a plain read, at most max bytes.
+func (Win32) ReadFileMax(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, max))
+}
+
+// StatFile implements WinFiles.
+func (Win32) StatFile(path string) (fs.FileInfo, error) { return os.Stat(path) }

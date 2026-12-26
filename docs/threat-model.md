@@ -98,10 +98,15 @@ full layer table: [windows.md](windows.md).
 
 With the check-in agent, a Windows host is read by a service under its own
 virtual account instead: no `SYSTEM`, a restricted (write-restricted) service
-SID, one privilege, Win32 read calls only, no process started. What that
-account cannot open is reported as `unreadable`. It joins Event Log Readers by
-default, which gives it the Security log (logon names, source addresses);
-`-NoEventLogReaders` removes that read.
+SID, one privilege, Win32 and COM read calls only, no process started. What
+that account cannot open is reported as `unreadable`. By default the installer
+widens what it may read in three places, each with an opt-out: Event Log
+Readers gives it the Security log (logon names, source addresses;
+`-NoEventLogReaders`); a read grant on `System32\Tasks` gives it every task
+definition Windows does not protect (`-NoTaskRead`); and, on IIS hosts, a read
+grant on `inetsrv\config` gives it the IIS configuration, whose secrets stay
+encrypted with a key it cannot use (`-NoIISConfig`). None of these is a write
+right.
 
 ## Check-in agent
 

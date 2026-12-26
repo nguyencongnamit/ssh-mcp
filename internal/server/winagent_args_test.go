@@ -26,6 +26,8 @@ func TestWinAgentArgs(t *testing.T) {
 		{"ps", `{"limit":20,"sort":"start","cursor":40}`, `{"Limit":"20","Offset":"40","Sort":"start"}`},
 		{"event_log", `{"channel":"Security","ids":[4624,4625]}`, `{"Channel":"Security","Contains":"","Ids":"4624,4625","MaxEvents":"100","Offset":"0","Order":"newest","Since":"","Until":""}`},
 		{"listening_ports", `{}`, `{"Offset":"0","Scope":"all"}`},
+		{"scheduled_tasks", `{"include_microsoft":true}`, `{"IncludeMicrosoft":"true","Offset":"0"}`},
+		{"iis_overview", `{"cursor":20000}`, `{"Offset":"20000"}`},
 	} {
 		got, err := winArgs(t, c.tool, c.in)
 		if err != nil || string(got) != c.want {

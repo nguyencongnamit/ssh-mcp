@@ -11,6 +11,12 @@ if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
 }
 $elr = Get-LocalGroup -SID 'S-1-5-32-573' -ErrorAction SilentlyContinue
 if ($elr) { Remove-LocalGroupMember -Group $elr -Member "NT SERVICE\$name" -ErrorAction SilentlyContinue }
+$eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+foreach ($d in 'System32\Tasks', 'System32\inetsrv\config') {
+  $p = Join-Path $env:windir $d
+  if (Test-Path -LiteralPath $p) { & icacls $p /remove:g "NT SERVICE\$name" /T /C /Q *> $null }
+}
+$ErrorActionPreference = $eap
 Get-NetFirewallRule -DisplayName 'ssh-mcp-agent: no inbound' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:ProgramFiles 'ssh-mcp\ssh-mcp-agent.exe')
 foreach ($f in 'agent.json', 'agent-ca.pem', 'ssh-mcp-ca.pub', 'windows-policy.json', 'agent.disabled') { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path 'C:\ProgramData\ssh-mcp' $f) }

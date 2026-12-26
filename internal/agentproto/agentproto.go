@@ -278,14 +278,14 @@ var Catalog = []string{
 	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence,
 	protocol.ToolIncidentSnapshot, protocol.ToolMemoryCapture,
 	ToolRecentActivity,
-	// Windows agent only (Win32 reads; see internal/agent/wintools.go).
+	// Windows agent only (Win32 and COM reads; see internal/agent/wintools.go).
 	protocol.ToolEventLog, protocol.ToolServices, protocol.ToolAutoruns,
-	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus,
+	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus, protocol.ToolScheduledTasks, protocol.ToolIISOverview,
 }
 
 // WindowsOnly are the catalog entries only the Windows agent runs.
 var WindowsOnly = []string{protocol.ToolEventLog, protocol.ToolServices, protocol.ToolAutoruns,
-	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus}
+	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus, protocol.ToolScheduledTasks, protocol.ToolIISOverview}
 
 // ToolRecentActivity reads the agent's own evidence journal (off unless
 // the host turns it on).

@@ -9,14 +9,26 @@ with a restricted service SID and only SeChangeNotifyPrivilege. Its
 configuration (the host's floor) is writable only by Administrators and
 SYSTEM; its state directory only by the service. An inbound firewall rule
 blocks the binary outright. The Windows agent runs the Windows tools in Go
-through Win32 calls (see docs/agent.md): no PowerShell, no WMI, no process
-is started. scheduled_tasks, iis_overview and incident_snapshot stay on the
-SSM document route.
+through Win32 and COM calls (see docs/agent.md): no PowerShell, no WMI, no
+process is started. incident_snapshot stays on the SSM document route.
 
 The account is added to the built-in Event Log Readers group (by SID,
 S-1-5-32-573), so event_log can read the Security channel (logons,
 process creation). -NoEventLogReaders leaves it out: event_log then reads
 System, Application and the other channels open to every user.
+
+The account is granted read on the task definitions (%windir%\System32\Tasks),
+so scheduled_tasks can list them: the Task Scheduler service refuses
+write-restricted callers. Files Windows protects keep their own ACL and are
+reported unreadable. -NoTaskRead leaves the grant out (and removes one an
+earlier install made): scheduled_tasks then reports the gap.
+
+When IIS is installed, the account is granted read on its configuration
+(%windir%\System32\inetsrv\config), so iis_overview can list sites,
+bindings, paths and app pools. Secrets there are encrypted with a key only
+Administrators and SYSTEM can use, and the agent never prints a password
+attribute. -NoIISConfig leaves the grant out. Install IIS first, or run the
+installer again after.
 
 Tested on Windows 11 (ARM64); NEEDS MANUAL TEST on Windows Server.
 
@@ -36,7 +48,9 @@ param(
   [string] $JoinToken = '',
   [string] $Proxy = '',
   [ValidateSet('auto', 'ec2', 'none')] [string] $Identity = 'auto',
-  [switch] $NoEventLogReaders
+  [switch] $NoEventLogReaders,
+  [switch] $NoTaskRead,
+  [switch] $NoIISConfig
 )
 $ErrorActionPreference = 'Stop'
 $name = 'ssh-mcp-agent'
@@ -96,6 +110,29 @@ if ($NoEventLogReaders) {
   try { Add-LocalGroupMember -Group $elr -Member $account -ErrorAction Stop }
   catch [Microsoft.PowerShell.Commands.MemberExistsException] { }
 }
+
+# Read on the task definitions. icacls reports the files Windows protects
+# (owned by TrustedInstaller) on stderr and carries on (/C): those stay
+# unreadable, and scheduled_tasks says so.
+$tasks = Join-Path $env:windir 'System32\Tasks'
+$eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+if ($NoTaskRead) {
+  & icacls $tasks /remove:g $account /T /C /Q *> $null
+} else {
+  Write-Host "==> $account reads the task definitions in $tasks"
+  & icacls $tasks /grant "${account}:(OI)(CI)(RX)" /C /Q *> $null
+}
+$iis = Join-Path $env:windir 'System32\inetsrv\config'
+if (Test-Path -LiteralPath (Join-Path $iis 'applicationHost.config')) {
+  if ($NoIISConfig) {
+    & icacls $iis /remove:g $account /T /C /Q *> $null
+  } else {
+    Write-Host "==> $account reads the IIS configuration in $iis"
+    & icacls $iis /grant "${account}:(OI)(CI)(RX)" /C /Q *> $null
+  }
+}
+$ErrorActionPreference = $eap
+if (-not $NoTaskRead -and -not ((& icacls $tasks) -match [regex]::Escape($account))) { throw "could not grant read on $tasks" }
 
 Write-Host '==> configuration (Administrators and SYSTEM write; the service reads)'
 New-Item -ItemType Directory -Force -Path $conf | Out-Null

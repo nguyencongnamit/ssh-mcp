@@ -276,6 +276,17 @@ func TestWinTools(t *testing.T) {
 		t.Errorf("defender query: %+v", q)
 	}
 
+	out = run("scheduled_tasks", `{}`)
+	has(out, "# tasks whose security does not let",
+		`{"path":"\\Updater","state":"Ready","created_by":"LAB\\alice","registered":"2026-12-25T08:20:00","user":"S-1-5-18","run_level":"Highest","hidden":true,"actions":["C:\\ProgramData\\upd\\upd.exe -q","com {0f87369f-a4e5-4cfc-bd3e-73e6154572dd} x"],"triggers":["Logon user=LAB\\alice","Time@2026-12-25T09:00:00 (disabled)"],"last_run":"2026-12-25T08:30:00Z","last_result":267011}`,
+		`"kind":"unreadable","what":"folder \\Hidden"`, `"path":"\\Broken","state":"Ready","unreadable":"definition: `)
+	if strings.Contains(out, `\\Microsoft\\`) {
+		t.Errorf("Microsoft tasks are left out by default: %s", out)
+	}
+	has(run("scheduled_tasks", `{"IncludeMicrosoft":"true"}`), `"path":"\\Microsoft\\Windows\\Defrag\\ScheduledDefrag"`)
+
+	has(run("iis_overview", `{}`), `{"kind":"iis","config_modified":"2026-12-20T00:00:00Z"}`, `"kind":"site","name":"Default Web Site"`)
+
 	// Parameters are checked again on the host.
 	for name, c := range map[string][2]string{
 		"unknown parameter":     {"services", `{"State":"all","Shell":"cmd"}`},
@@ -285,7 +296,9 @@ func TestWinTools(t *testing.T) {
 		"linux shape on ps":     {"ps", `{"limit":"5"}`},
 		"scope":                 {"listening_ports", `{"Scope":"everything"}`},
 		"defender max":          {"defender_status", `{"MaxDetections":"1000"}`},
-		"tool not on the agent": {"scheduled_tasks", `{}`},
+		"tool not on the agent": {"incident_snapshot", `{}`},
+		"tasks flag":            {"scheduled_tasks", `{"IncludeMicrosoft":"yes"}`},
+		"iis takes no params":   {"iis_overview", `{"Site":"x"}`},
 	} {
 		if _, err := e.RunText(ctx, winTask(t, good, c[0], c[1], `{"allow":["/c/"]}`)); err == nil || !isRefusalAny(err) {
 			t.Errorf("%s: want refusal, got %v", name, err)
@@ -313,9 +326,15 @@ func TestWinPage(t *testing.T) {
 // Field names must not look like secrets to the server's redactor, or a
 // harmless count or date is masked.
 func TestWinFieldNamesSurviveRedaction(t *testing.T) {
-	out := formatAccounts(richSys{}, 0)
-	got, n := redact.Default().Redact(out)
-	if n != 0 {
-		t.Errorf("%d redactions in accounts output:\n%s", n, got)
+	tasks, _ := richSys{}.Tasks()
+	for name, out := range map[string]string{
+		"accounts": formatAccounts(richSys{}, 0),
+		"tasks":    formatTasks(tasks, nil, "", true, 0),
+		"iis":      formatIIS(richSys{}, richSys{}.Env, nil, nil, 0),
+	} {
+		got, n := redact.Default().Redact(out)
+		if n != 0 {
+			t.Errorf("%d redactions in %s output:\n%s", n, name, got)
+		}
 	}
 }

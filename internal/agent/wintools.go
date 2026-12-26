@@ -452,6 +452,9 @@ type evNode struct {
 }
 
 func (n *evNode) child(name string) *evNode {
+	if n == nil {
+		return nil
+	}
 	for i := range n.Nodes {
 		if n.Nodes[i].XMLName.Local == name {
 			return &n.Nodes[i]
