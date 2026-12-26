@@ -336,10 +336,12 @@ func run(dir, host, addr string, names []string, wait time.Duration, wantSandbox
 	t = issue(protocol.ToolPS, `{}`)
 	t.IssuedAt, t.Expires = time.Now().Unix(), time.Now().Add(time.Hour).Unix()
 	add("lifetime over 15 minutes", t, sign(t), false)
+	// Authentic and fresh but not in the catalog: never run, answered with
+	// a refusal (an older agent says so instead of leaving the call to time out).
 	t = issue("sandbox_exec", `{"command":"id"}`)
-	add("unknown tool (signed)", t, sign(t), false)
+	add("unknown tool (signed)", t, sign(t), true)
 	t = issue("exec", `{"cmd":"id"}`)
-	add("exec (signed)", t, sign(t), false)
+	add("exec (signed)", t, sign(t), true)
 	t = issue(protocol.ToolPS, `{}`)
 	t.ArgsSHA256 = agentproto.ArgsHash([]byte(`{"sort":"mem"}`))
 	add("arguments do not match their hash", t, sign(t), false)
