@@ -77,6 +77,37 @@ CREATE TABLE IF NOT EXISTS approvals (
   approver  TEXT NOT NULL DEFAULT '',
   decided   TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS agent_join_tokens (
+  hash    TEXT PRIMARY KEY,
+  host    TEXT NOT NULL,
+  creator TEXT NOT NULL,
+  created TEXT NOT NULL,
+  expires TEXT NOT NULL,
+  used    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS agents (
+  id          TEXT PRIMARY KEY,
+  host        TEXT NOT NULL UNIQUE,
+  enrolled    TEXT NOT NULL,
+  identity    TEXT NOT NULL DEFAULT '',
+  serial      TEXT NOT NULL,
+  not_after   TEXT NOT NULL,
+  last_seen   TEXT NOT NULL DEFAULT '',
+  version     TEXT NOT NULL DEFAULT '',
+  policy_hash TEXT NOT NULL DEFAULT '',
+  heartbeat   TEXT NOT NULL DEFAULT '',
+  revoked     TEXT NOT NULL DEFAULT '',
+  revoked_by  TEXT NOT NULL DEFAULT '',
+  stopped     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agent_baselines (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  host    TEXT NOT NULL,
+  at      TEXT NOT NULL,
+  hash    TEXT NOT NULL,
+  content TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_baselines_host ON agent_baselines(host, id);
 `
 
 // GlobalKill is the kill-switch key that disables every identity.

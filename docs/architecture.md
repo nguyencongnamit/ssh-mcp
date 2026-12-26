@@ -48,6 +48,36 @@ only to the evidence sink. On Windows, `incident_snapshot` is the fixed
 SSM document `ssh-mcp-win-snapshot`, whose output the SSM Agent writes to
 the S3 sink.
 
+## Two routes to a host
+
+The tool paths above are reached over one of two routes, chosen per host by
+`internal/route` ([routing](configuration.md#routing)):
+
+- **ssh** (agentless): the server dials the host (SSM, direct or a jump host)
+  with a per-call certificate.
+- **agent**: the host's [check-in agent](agent.md) long-polls the server's
+  agent listener over mTLS and runs the same helper code in-process. The
+  per-call certificate travels inside a task signed by a separate task key.
+
+```mermaid
+sequenceDiagram
+  participant A as MCP client
+  participant S as ssh-mcp server
+  participant Q as agent hub
+  participant G as ssh-mcp-agent (agent-ro)
+  participant B as evidence bucket
+  G->>Q: GET /v1/tasks?wait=25 (mTLS, host cert)
+  A->>S: read_file(host, path)
+  S->>S: auth, policy, audit allow, route = agent
+  S->>Q: task {host, tool, args hash, nonce, iat, exp, cert} signed by task key
+  Q-->>G: signed task
+  G->>G: verify signature, host, expiry, nonce; floor ∩ cert; run fixed tool
+  G->>Q: POST /v1/results/{id}
+  Q-->>S: result → size cap, redaction, untrusted fence
+  S-->>A: fenced output
+  Note over G,B: evidence tools only: presigned part PUTs straight to the bucket
+```
+
 ## Life of a call
 
 1. **Authenticate.** A bearer token is either an OIDC access token (people,

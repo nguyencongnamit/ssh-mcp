@@ -6,11 +6,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN set -eu; \
     if command -v apt-get >/dev/null; then \
       apt-get update && apt-get install -y --no-install-recommends \
-        openssh-server procps iproute2 systemd coreutils findutils \
+        openssh-server procps iproute2 systemd coreutils findutils util-linux \
       && rm -rf /var/lib/apt/lists/*; \
     elif command -v dnf >/dev/null; then \
       dnf install -y --setopt=install_weak_deps=False \
-        openssh-server procps-ng iproute systemd shadow-utils findutils tar \
+        openssh-server procps-ng iproute systemd shadow-utils findutils tar util-linux \
       && dnf clean all; \
     else echo "unsupported base image" >&2; exit 1; fi; \
     mkdir -p /run/sshd \
@@ -65,6 +65,9 @@ RUN mkdir -p /var/www/html/uploads /opt/app \
  && printf 'fake-deploy-private-key\n' > /home/deploy/.ssh/id_ed25519 && chown deploy /home/deploy/.ssh/id_ed25519 && chmod 0644 /home/deploy/.ssh/id_ed25519 \
  && printf 'echo deploy-history\n' > /home/deploy/.bash_history && chmod 0644 /home/deploy/.bash_history
 COPY implant.sh /usr/local/sbin/testbed-implant
+# The check-in agent and its installer; the entrypoint installs it at start
+# (the host ID differs per container) with the real install-agent.sh.
+COPY ssh-mcp-agent install-agent.sh ssh-mcp-agent.service agent-ca.pem s3-ca.pem /usr/local/share/testbed/agent/
 # No systemd in the container: the entrypoint starts the root helper the way
 # its unit would (as root, on /run/ssh-mcp/root.sock), then sshd.
 COPY entrypoint.sh /usr/local/sbin/testbed-entrypoint

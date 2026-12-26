@@ -12,3 +12,9 @@
 /testbed/target/ssh-mcp-root-report.service
 /testbed/target/ssh-mcp-root-report-memory.conf
 /testbed/bastion/authorized_keys
+/testbed/target/ssh-mcp-agent
+/testbed/target/install-agent.sh
+/testbed/target/agent-ca.pem
+/testbed/target/s3-ca.pem
+/testbed/minio/
+/testbed/target/ssh-mcp-agent.service

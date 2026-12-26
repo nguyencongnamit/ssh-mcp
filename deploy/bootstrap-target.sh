@@ -23,6 +23,10 @@
 # and agent-sftp reads with its own rights only. EVIDENCE_PATHS= (empty)
 # removes a floor this script wrote. Off by default.
 #
+# SSHD=0 skips every sshd change, for hosts reached only through the
+# check-in agent (install-agent.sh): no inbound port at all. The helper,
+# its path floor, the CA key and the root helper are set up the same way.
+#
 # Needs OpenSSH >= 8.2 (Include, ExposeAuthInfo). CI covers Amazon Linux 2023,
 # Ubuntu 22.04/24.04/26.04 and Debian 12. Amazon Linux 2 (OpenSSH 7.4, EOL) is refused.
 set -euo pipefail
@@ -59,6 +63,14 @@ if [ -n "$HELPER_SRC" ]; then cp "$HELPER_SRC" "$tmp"; else curl -fsSL "$HELPER_
 echo "$HELPER_SHA256  $tmp" | sha256sum -c - >/dev/null || { echo "helper checksum mismatch" >&2; rm -f "$tmp"; exit 1; }
 install -D -o root -g root -m 0755 "$tmp" "$HELPER"; rm -f "$tmp"
 
+echo "==> CA"
+# The helper (both routes) and the root helper verify each call's
+# certificate against this key.
+install -d -m 0755 /etc/ssh
+printf '%s\n' "$CA_PUBKEY" > /etc/ssh/ssh-mcp-ca.pub
+chmod 0644 /etc/ssh/ssh-mcp-ca.pub
+
+if [ "${SSHD:-1}" = 1 ]; then
 echo "==> sshd"
 # Older sshd has no -V and exits non-zero, but prints its version in the
 # usage text; "|| true" keeps pipefail from aborting silently.
@@ -67,8 +79,6 @@ read -r maj min <<<"${ver:-0 0}"
 if [ "$maj" -lt 8 ] || { [ "$maj" -eq 8 ] && [ "$min" -lt 2 ]; }; then
   echo "OpenSSH $maj.$min is too old (need 8.2+ for Include and ExposeAuthInfo)" >&2; exit 1
 fi
-printf '%s\n' "$CA_PUBKEY" > /etc/ssh/ssh-mcp-ca.pub
-chmod 0644 /etc/ssh/ssh-mcp-ca.pub
 install -d -m 0755 /etc/ssh/ssh-mcp-principals
 echo ssh-mcp-live > /etc/ssh/ssh-mcp-principals/agent-ro
 echo ssh-mcp-sftp > /etc/ssh/ssh-mcp-principals/agent-sftp
@@ -118,6 +128,9 @@ chmod 0644 "$DROPIN"
 sshd -t || restore
 if [ "${SKIP_RELOAD:-0}" != 1 ]; then
   systemctl reload sshd 2>/dev/null || systemctl reload ssh
+fi
+else
+  echo "==> sshd: skipped (SSHD=0: this host is reached only through its check-in agent)"
 fi
 
 if [ "${DOCKER_PROXY:-0}" = 1 ]; then
@@ -188,5 +201,9 @@ if [ "${ROOT_REPORT:-0}" = 1 ]; then
   fi
 fi
 
-echo "==> done. Now tag the instance ssh-mcp=enabled and add its host key to the server's known_hosts:"
-echo "    $(hostname)  -> $(awk '{print $1" "$2}' /etc/ssh/ssh_host_ed25519_key.pub)"
+if [ "${SSHD:-1}" = 1 ]; then
+  echo "==> done. Now tag the instance ssh-mcp=enabled and add its host key to the server's known_hosts:"
+  echo "    $(hostname)  -> $(awk '{print $1" "$2}' /etc/ssh/ssh_host_ed25519_key.pub)"
+else
+  echo "==> done. Now install the check-in agent (install-agent.sh) with a join token for this host."
+fi

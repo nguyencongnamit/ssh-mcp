@@ -20,7 +20,8 @@ returns redacted text inside an untrusted-data fence.
 | `net_connections` | root helper | `/proc/net/{tcp,tcp6,udp,udp6}` + every process's fds | none; every socket with PID, process and user |
 | `proc_detail` | root helper | `/proc/<pid>/` through one directory descriptor | `pid` (integer, 1–4194304) |
 | `persistence` | root helper | fixed list of cron, systemd, ssh, loader, sudoers and shell start-up locations | `days` ≤ 90 (default 14) |
-| `sandbox_exec` | sandbox | `/bin/sh -c` inside bubblewrap | `command`; mirror at `/targets/<host-id>`, read-only; 30 s, 256 KiB output |
+| `sandbox_exec` | sandbox | `/bin/sh -c` inside bubblewrap | `command`; mirror at `/targets/<host-id>`, read-only; 30 s, 256 KiB output; ssh route only |
+| `recent_activity` | check-in agent | the agent's evidence journal ring buffer (off unless the host turns it on) | `hours` ≤ 168, `kind` `exec`\|`net`\|`login`; agent route only ([agent](agent.md#evidence-journal-optional)) |
 
 Adding a live tool means adding a schema in `internal/protocol`, a fixed argv
 in `internal/helper`, and attack tests. No tool accepts a raw command for a

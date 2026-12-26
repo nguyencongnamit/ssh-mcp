@@ -103,3 +103,22 @@ func TestFingerprintsStay(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsEventConstantsStay(t *testing.T) {
+	rd := Default()
+	line := `{"LogonType":"3","AuthenticationPackageName":"NTLM","ElevatedToken":"%%1842","RemoteCredentialGuard":"-","TokenElevationType":"%%1936"}`
+	if got, n := rd.Redact(line); got != line || n != 0 {
+		t.Errorf("event constants redacted (%d): %s", n, got)
+	}
+	// The same names with anything else, and other names, still redact.
+	for _, s := range []string{
+		`"AuthenticationPackageName":"hunter2"`,
+		`"ElevatedToken":"abc123secret"`,
+		`"AuthToken":"NTLM"`,
+		`"RemoteCredentialGuard":"%%1842 x"`,
+	} {
+		if got, n := rd.Redact(s); n == 0 || strings.Contains(got, `":"`+strings.Split(s, `":"`)[1]) {
+			t.Errorf("not redacted: %s -> %s", s, got)
+		}
+	}
+}

@@ -26,6 +26,7 @@ misuse visible.
 | 3 | `ssh-mcp-helper` | fixed `execve`, no shell | typed tools, schema-validated args, symlink-safe reads, path policy = host floor ∩ signed cert policy | layers 1–2 hold |
 | 4 | Sandbox | bubblewrap + cgroup v2 | all namespaces unshared (no network), caps dropped, uid 65534, read-only root and mirror, pids/memory/time capped | the mirror is read-only at the source |
 | 5 | Transport | AWS IAM + SSM | only `AWS-StartSSHSession`, only tagged hosts, no port 22 | still lands as `agent-ro` |
+| 5a | Check-in agent (opt-in, per host) | mTLS + signed tasks + systemd sandbox | outbound only, fixed catalog, floor ∩ server policy, no listener, presigned uploads | runs as `agent-ro`: layers 1 and 3 still hold; see [below](#check-in-agent) |
 | 6 | Policy | ssh-mcp server | who × host × tool, rate limits, deny by default | narrows reach only |
 | 7 | Output pipeline | ssh-mcp server | size cap, redaction, untrusted fence | secrets may reach the LLM |
 | 3r | Root helper (opt-in, `ROOT_REPORT=1`) | systemd unit + seccomp + capability drop + `SO_PEERCRED` | fixed reports only, typed args, CA-signed grant re-checked, no network sockets, read-only file system, child per request | layers 1–2 still hold for every other tool; see below |
@@ -87,13 +88,67 @@ process. This is the only place ssh-mcp code runs as root on a target.
 
 ## Windows hosts
 
-Windows targets are agentless: fixed SSM Command documents run as `SYSTEM`.
+Windows targets are reached agentless by default: fixed SSM Command documents run as `SYSTEM`.
 The host OS does not enforce read-only; IAM (only `ssh-mcp-win-*` documents,
 AWS-owned documents denied), typed `ENV_VAR` parameters, per-call hash
 pinning and linted read-only scripts do. A defect in a document script is a
 `SYSTEM`-level defect. Output passes through SSM command history before the
 server's redaction; scripts redact common secrets first. Details and the
 full layer table: [windows.md](windows.md).
+
+With the check-in agent, a Windows host is read by a service under its own
+virtual account instead: no `SYSTEM`, a restricted (write-restricted) service
+SID, one privilege, Win32 and COM read calls only, no process started. What
+that account cannot open is reported as `unreadable`. By default the installer
+widens what it may read in three places, each with an opt-out: Event Log
+Readers gives it the Security log (logon names, source addresses;
+`-NoEventLogReaders`); a read grant on `System32\Tasks` gives it every task
+definition Windows does not protect (`-NoTaskRead`); and, on IIS hosts, a read
+grant on `inetsrv\config` gives it the IIS configuration, whose secrets stay
+encrypted with a key it cannot use (`-NoIISConfig`). None of these is a write
+right.
+
+## Check-in agent
+
+The [check-in agent](agent.md) is a long-running process on the host that
+takes work from a remote server: structurally an implant. It is reviewed as
+one. The question is not "is the server trusted" but "what does each party
+get if it is the attacker".
+
+**What the agent can never do, whoever sends the task:** run anything outside
+its compiled-in catalog (no exec, shell, script, download-and-run or plugins;
+tested), read outside the host's floor, read what `agent-ro` cannot (except the
+root helper's fixed reports), listen on a port (`listen`/`accept` refused by
+seccomp on every systemd, plus `SocketBindDeny=any` where systemd has BPF
+support; tested under the real unit), gain capabilities (`NoNewPrivileges`, empty bounding set),
+write outside its state directory, or upload anywhere but the one presigned
+key. Its own configuration is root-owned; it refuses to run as root.
+
+| Attacker holds | Gets | Does not get | Control / residual |
+|---|---|---|---|
+| **The ssh-mcp server** (RCE) | every catalog tool on every enrolled host, within each host's floor, including incident snapshots where the host allows them; the agent CA key (can mint agent client certs, impersonate the server to agents) | code execution on hosts; reads past a host's floor; turning on incident or memory capture on a host whose local file says no; a binary update (release key is offline and pinned on hosts) | same reach as the agentless route's server compromise, plus the agent CA. **Medium.** Keep the task key in KMS; a KMS key bounds signing to the server's IAM role, not to time |
+| **The task key** alone | forged tasks the agents accept, when it can also reach them (it needs the mTLS listener: agent CA or the server) | anything outside the catalog and floor | KMS; rotate by re-enrolling. **Medium** |
+| **The agent CA key** alone | impersonate the server's listener to agents; enrol nothing (join tokens are in the store) | running tasks: tasks still need the task key | file `0600`, separate from the task key. **Low–medium** |
+| **One host** (root on it) | its own agent's client certificate, so it can poll for, and answer, that host's tasks with lies; replay its EC2 identity document | other hosts' tasks (certificate bound to host ID, checked on every request); another host's evidence key; server code paths beyond the six agent endpoints | results from a compromised host are untrusted data, as on every route. **Low** for the rest of the fleet |
+| **A join token** (leaked) | enrol as that one host until it is used or expires (≤ 24 h) | any other host | single use, short TTL, hash only stored; `require_identity` on EC2. **Low–medium** without a cloud identity |
+| **The network** between host and server | nothing readable (TLS 1.3, pinned CA, client certs) | — | proxies see the server name only |
+| **The release signing key** | a binary that every host pinning it installs | — | keep offline; it is not on the server. Hosts without `RELEASE_KEY_FILE` never self-update. **High impact, offline** |
+
+**Replay and staleness.** Tasks expire within 15 minutes, nonces persist across
+restarts, and the agent drops unauthentic tasks without answering, so a hostile
+server or network cannot use it as a signing or decryption oracle.
+
+**Revocation.** Certificates last 24 h, but revocation and the server kill
+switch act on the next request (seconds): the store is checked on every call.
+The local disable file needs no network.
+
+**Known gaps.** No TPM or GCP identity binding yet; on hosts without an EC2
+identity, enrolment rests on the join token. The EC2 identity document is
+readable by any code on that instance, so it binds the enrolment to the
+instance, not to the agent process. The evidence journal polls `/proc` and can
+miss short-lived processes; it is not tamper-proof against root on the host.
+The Windows service is tested on Windows 11 under its real account, not yet on
+Windows Server.
 
 ## Forensic hosts
 

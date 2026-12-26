@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/policy"
 	"github.com/nguyencongnamit/ssh-mcp/internal/protocol"
 	"github.com/nguyencongnamit/ssh-mcp/internal/redact"
+	"github.com/nguyencongnamit/ssh-mcp/internal/route"
 	"github.com/nguyencongnamit/ssh-mcp/internal/sandbox"
 	"github.com/nguyencongnamit/ssh-mcp/internal/store"
 	"github.com/nguyencongnamit/ssh-mcp/internal/winssm"
@@ -50,6 +52,7 @@ var KnownTools = []string{
 	protocol.ToolDockerPS, protocol.ToolDockerLogs,
 	ToolEventLog, ToolServices, ToolScheduledTasks, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus, ToolIISOverview,
 	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence, protocol.ToolIncidentSnapshot, protocol.ToolMemoryCapture,
+	ToolRecentActivity,
 }
 
 // linuxRootHint tells a caller what to use on Windows instead of a Linux
@@ -60,15 +63,16 @@ var linuxRootHint = map[string]string{
 	protocol.ToolPersistence:    "use autoruns, scheduled_tasks and services",
 }
 
-// Windows-only tools (fixed SSM documents, see internal/winssm).
+// Windows-only tools (fixed SSM documents, see internal/winssm; most also
+// on the Windows check-in agent).
 const (
-	ToolEventLog       = "event_log"
-	ToolServices       = "services"
-	ToolScheduledTasks = "scheduled_tasks"
-	ToolAutoruns       = "autoruns"
-	ToolLocalAccounts  = "local_accounts"
-	ToolDefenderStatus = "defender_status"
-	ToolIISOverview    = "iis_overview"
+	ToolEventLog       = protocol.ToolEventLog
+	ToolServices       = protocol.ToolServices
+	ToolScheduledTasks = protocol.ToolScheduledTasks
+	ToolAutoruns       = protocol.ToolAutoruns
+	ToolLocalAccounts  = protocol.ToolLocalAccounts
+	ToolDefenderStatus = protocol.ToolDefenderStatus
+	ToolIISOverview    = protocol.ToolIISOverview
 )
 
 // WindowsExecer runs Windows tool documents (winssm.Runner in production).
@@ -79,6 +83,19 @@ type WindowsExecer interface {
 // LiveExecer runs helper requests (live.Client in production).
 type LiveExecer interface {
 	Exec(ctx context.Context, host inventory.Host, keyID string, req protocol.Request) (*live.Result, error)
+}
+
+// WindowsAgentExecer runs a Windows tool through the host's check-in
+// agent when that is the call's route (route.Router).
+type WindowsAgentExecer interface {
+	WindowsAgentRoute(ctx context.Context, h inventory.Host, tool string) (bool, error)
+	ExecWindowsAgent(ctx context.Context, h inventory.Host, keyID string, req protocol.Request, winPaths string) (*live.Result, error)
+}
+
+// RouteChooser describes how each host is reached (route.Router).
+type RouteChooser interface {
+	Choose(ctx context.Context, h inventory.Host) route.Choice
+	HasSSH(h inventory.Host) bool
 }
 
 // SandboxRunner runs sandbox commands (sandbox.Runner in production).
@@ -126,7 +143,7 @@ func (s *Server) MCPServer() *mcp.Server {
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}
 
 	mcp.AddTool(ms, &mcp.Tool{Name: ToolListHosts, Annotations: ro,
-		Description: "List the hosts you are allowed to inspect, with their tags."}, s.listHosts)
+		Description: "List the hosts you are allowed to inspect, with their tags and, when check-in agents are on, how each is reached: route (agent, ssh, ssm_doc or none), routes available, last agent check-in, and trust (what runs the tools on the host)."}, s.listHosts)
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolHostOverview, Annotations: ro,
 		Description: "Kernel, uptime, memory, disk usage, CPU count and OS release of a host."}, liveTool[HostArgs](s, protocol.ToolHostOverview))
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolPS, Annotations: ro,
@@ -162,6 +179,11 @@ func (s *Server) MCPServer() *mcp.Server {
 			"at jobs, systemd units and timers changed in the last N days (and units enabled then), authorized_keys as " +
 			"SHA-256 fingerprints (never key bodies), /etc/ld.so.preload, sudoers.d listing, uid-0 accounts, and shell, " +
 			"loader and PAM start-up files changed in the window. Starts with a 'look first' list."}, liveTool[PersistenceArgs](s, protocol.ToolPersistence))
+	mcp.AddTool(ms, &mcp.Tool{Name: ToolRecentActivity, Annotations: ro,
+		Description: "Hosts with a check-in agent whose evidence journal is on (off by default, per host): process starts " +
+			"(pid, parent, uid, command line), new established TCP connections (addresses and uid) and logins recorded on " +
+			"the host over the last hours, so activity is visible after the process that caused it has gone. Polled once a " +
+			"second: very short-lived processes can be missed."}, s.recentActivity)
 	mcp.AddTool(ms, &mcp.Tool{Name: protocol.ToolIncidentSnapshot, Annotations: ro,
 		Description: "Incident response, only on hosts in incident mode (policy incident_mode, with an expiry): collect " +
 			"runtime evidence into the server's evidence bucket - on Linux every process (proc_detail for each), " +
@@ -588,7 +610,8 @@ func winTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 // document. cc has already passed identity, kill switch and policy checks
 // and has an allow record.
 func (s *Server) runWindows(ctx context.Context, cc *callCtx, tool string, raw json.RawMessage) *mcp.CallToolResult {
-	if s.Windows == nil {
+	wa, hasAgents := s.Live.(WindowsAgentExecer)
+	if s.Windows == nil && !hasAgents {
 		return s.refuse(ctx, cc, "windows hosts are not enabled on this server (windows.enabled)")
 	}
 	call, err := winssm.Normalize(tool, raw)
@@ -598,12 +621,80 @@ func (s *Server) runWindows(ctx context.Context, cc *callCtx, tool string, raw j
 	if call.PolicyPath != "" && !s.policy().CheckWindowsPath(call.PolicyPath, call.IsDir) {
 		return s.refuse(ctx, cc, "path denied by policy: "+call.Params["Path"])
 	}
+	if hasAgents {
+		useAgent, rerr := wa.WindowsAgentRoute(ctx, cc.host, tool)
+		if rerr != nil {
+			return s.finish(ctx, cc, "", "", rerr)
+		}
+		if useAgent {
+			agentArgs, aerr := winAgentArgs(tool, raw, call)
+			if aerr != nil {
+				return s.refuse(ctx, cc, aerr.Error())
+			}
+			winPaths, jerr := json.Marshal(s.policy().WindowsPaths)
+			if jerr != nil {
+				return s.finish(ctx, cc, "", "", jerr)
+			}
+			res, err := wa.ExecWindowsAgent(ctx, cc.host, keyID(cc), protocol.Request{Tool: tool, Args: agentArgs}, string(winPaths))
+			out, status := "", ""
+			if res != nil {
+				out, status = res.Output, fmt.Sprint(res.ExitCode)
+			}
+			return s.finish(ctx, cc, out, status, err)
+		}
+	}
+	if s.Windows == nil {
+		return s.refuse(ctx, cc, "windows hosts are not enabled on this server (windows.enabled)")
+	}
 	res, err := s.Windows.Run(ctx, cc.host, call, keyID(cc))
 	out, status := "", ""
 	if res != nil {
 		out, status = res.Output, res.Status
 	}
 	return s.finish(ctx, cc, out, status, err)
+}
+
+// winAgentArgs maps validated Windows tool arguments to the Windows
+// agent's. The file tools take the Linux protocol shapes (the agent pages
+// and sorts them in one fixed way: a cursor or sort it cannot honour is
+// refused, not dropped); the others take the SSM document parameters
+// call already checked, which the agent checks again.
+func winAgentArgs(tool string, raw json.RawMessage, call *winssm.Call) (json.RawMessage, error) {
+	if !slices.Contains(protocol.WindowsAgentPathTools, tool) {
+		p := map[string]string{}
+		for k, v := range call.Params {
+			if k != "Contract" {
+				p[k] = v
+			}
+		}
+		return json.Marshal(p)
+	}
+	var m map[string]json.RawMessage
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, err
+		}
+	}
+	keep := map[string][]string{
+		protocol.ToolHostOverview: {},
+		protocol.ToolListDir:      {"path"},
+		protocol.ToolReadFile:     {"path", "offset", "length"},
+		protocol.ToolTailFile:     {"path", "lines"},
+	}[tool]
+	out := map[string]json.RawMessage{}
+	for k, v := range m {
+		switch {
+		case slices.Contains(keep, k):
+			out[k] = v
+		case k == "cursor" && (string(v) == "0" || string(v) == "null"):
+		case k == "sort" && (string(v) == `""` || string(v) == "null"):
+		case k == "cursor" || k == "sort":
+			return nil, fmt.Errorf("%s on the Windows check-in agent does not take %q (it returns one page, in a fixed order)", tool, k)
+		default:
+			return nil, fmt.Errorf("%s: unexpected argument %q", tool, k)
+		}
+	}
+	return json.Marshal(out)
 }
 
 func pathOf(norm any) (string, bool, bool) {
@@ -648,7 +739,20 @@ func (s *Server) listHosts(ctx context.Context, req *mcp.CallToolRequest, _ stru
 			}
 			tags = append(tags, "os="+osName)
 		}
-		fmt.Fprintf(&b, "%s\t%s\t%s\n", h.ID, h.Name, strings.Join(tags, ","))
+		fmt.Fprintf(&b, "%s\t%s\t%s", h.ID, h.Name, strings.Join(tags, ","))
+		if rc, ok := s.Live.(RouteChooser); ok {
+			c := rc.Choose(ctx, h)
+			seen := "-"
+			if !c.Agent.LastSeen.IsZero() {
+				seen = c.Agent.LastSeen.UTC().Format(time.RFC3339)
+			}
+			avail := strings.Join(c.Available, ",")
+			if avail == "" {
+				avail = "-"
+			}
+			fmt.Fprintf(&b, "\troute=%s\troutes=%s\tlast_check_in=%s\ttrust=%s", c.Route, avail, seen, c.Trust)
+		}
+		b.WriteByte('\n')
 	}
 	if b.Len() == 0 {
 		b.WriteString("(no hosts visible to you)\n")
@@ -663,6 +767,9 @@ func (s *Server) sandboxExec(ctx context.Context, req *mcp.CallToolRequest, in S
 	}
 	if cc.host.IsWindows() {
 		return s.refuse(ctx, cc, "sandbox_exec is not available on Windows hosts; use read_file/tail_file, or mount a snapshot on a forensic host"), nil, nil
+	}
+	if rc, ok := s.Live.(RouteChooser); ok && !rc.HasSSH(cc.host) {
+		return s.refuse(ctx, cc, "sandbox_exec needs the SSH route (the mirror is an SFTP mount); this host is reached only through its check-in agent: use read_file, list_dir and tail_file"), nil, nil
 	}
 	if len(in.Command) == 0 || len(in.Command) > sandbox.MaxScriptBytes {
 		return s.refuse(ctx, cc, fmt.Sprintf("command must be 1-%d bytes", sandbox.MaxScriptBytes)), nil, nil

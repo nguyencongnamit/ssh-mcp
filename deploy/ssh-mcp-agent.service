@@ -1,0 +1,72 @@
+# ssh-mcp check-in agent. Connects out to the ssh-mcp server over HTTPS with
+# a client certificate, runs signed read-only tasks from its compiled-in
+# catalog through the same helper code that runs behind sshd, and reports.
+# It listens on nothing: binding a TCP/UDP socket is refused below, and the
+# agent reports that refusal in every heartbeat. Treat it like an implant
+# you chose to install: see docs/agent.md and docs/threat-model.md.
+[Unit]
+Description=ssh-mcp check-in agent (read-only, outbound only)
+Wants=network-online.target
+After=network-online.target ssh-mcp-root-report.socket
+# Local kill switch: touch this file and the agent stops and stays stopped.
+ConditionPathExists=!/etc/ssh-mcp/agent.disabled
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/ssh-mcp-agent run -config /etc/ssh-mcp/agent.json
+# The same unprivileged user as the SSH route: what it can read is what
+# agent-ro can read, and the root helper accepts it by that uid.
+User=agent-ro
+Group=agent-ro
+StateDirectory=ssh-mcp-agent
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=15
+# Exit 3: stopped from the server, disabled locally, or revoked. Stay down.
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Read-only file system, homes included; the state directory is the only
+# place it writes.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077
+# Outbound only. SocketBindDeny refuses bind() on any IPv4/IPv6 socket
+# (systemd 249+); outgoing connections need no bind. AF_NETLINK is for
+# ss (listening_ports, the heartbeat), which reads sockets through
+# sock_diag; netlink carries no network traffic.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SocketBindDeny=any
+# Optional, per site: IPAddressAllow=<server and evidence bucket ranges>
+# with IPAddressDeny=any.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @debug @mount @module @raw-io @reboot @swap @clock @cpu-emulation @obsolete
+# No TCP server either way: SocketBindDeny needs systemd built with BPF
+# (BPF_FRAMEWORK), and some distributions (Ubuntu 24.04) ship without it,
+# where it is silently a no-op. listen() and accept() are refused by seccomp,
+# which every systemd has. bind() itself stays allowed: ss binds its netlink
+# socket. The agent reports what holds in its log and heartbeat (bind=...).
+SystemCallFilter=~listen accept accept4
+SystemCallErrorNumber=EPERM
+Nice=10
+CPUQuota=25%
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

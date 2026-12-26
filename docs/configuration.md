@@ -21,13 +21,16 @@
 | `oidc.subject_claim`, `.groups_claim`, `.username_claim` | generic only: claim names, dotted for nested claims (defaults `sub`, `groups`, `preferred_username` then `email`) |
 | `inventory.static` | YAML host list (`id`, `name`, `transport`, `address`, `tags`) |
 | `oidc.issuer`, `oidc.audience`, `oidc.required_scope`, `oidc.tenant_id` | OIDC for people (Microsoft Entra ID today) |
-| `inventory.static` | YAML host list (`id`, `name`, `transport` = `ssm`\|`direct`\|`jump`, `address`, `tags`) |
+| `inventory.static` | YAML host list (`id`, `name`, `transport` = `ssm`\|`direct`\|`jump`\|`agent`, `address`, `tags`). `agent`: reached only through its check-in agent, no address, never SSH |
 | `inventory.ec2[].region`, `.profile` | discover EC2 instances tagged `ssh-mcp=enabled` |
 | `transport.ssm`, `transport.direct` | enable transports |
 | `transport.jump.address`, `.user`, `.key_file`, `.known_hosts`, `.source_address` | reach `transport: jump` hosts through an SSH bastion. See [deployment](deployment.md#targets-without-ssm-jump-host) |
 | `sandbox.enabled`, `.prefixes`, `.max_concurrent`, `.cgroups` | free-form sandbox; `prefixes` must sit inside `paths.allow`; `cgroups: auto\|required\|off` |
 | `alerts.enabled`, `.slack_webhook_file`, `.teams_webhook_file`, `.console_url`, `.refusals`, `.window`, `.cooldown` | opt-in alerts to Slack and Teams (off by default). See [Alerts](#alerts) |
 | `console.listen`, `.user`, `.password_hash`, `.timezone` | admin console (`ssh-mcp console passwd` prints the hash) |
+| `evidence.s3.endpoint`, `.ca_file` | an S3-compatible store instead of AWS S3 (`https://host:port`, path-style) and an extra CA for it |
+| `agents.*` | the [check-in agent](agent.md) listener, CA, task key and evidence bucket. See [Check-in agents](#check-in-agents) |
+| `routing.default`, `routing.rules[]` | which route each host uses, in order. See [Routing](#routing) |
 
 Full example: [`deploy/ssh-mcp.example.yaml`](../deploy/ssh-mcp.example.yaml).
 
@@ -77,6 +80,44 @@ world-readable, and on most distributions `/var/spool/cron/crontabs` is
 not, so cron and keys are better read with `persistence` (root helper,
 fingerprints only). A host helper older than this release treats a
 wildcard entry as a literal path, so `home_ssh` then shows nothing.
+
+### Check-in agents
+
+```yaml
+agents:
+  listen: 0.0.0.0:8445            # mTLS listener for agents only (not the MCP port)
+  server_names: [ssh-mcp.example.internal]
+  ca_key: agent_ca.key            # ssh-mcp agent ca-init
+  ca_cert: agent_ca.pem           # ship to hosts as SERVER_CA_FILE
+  task_key: task.key              # or task_kms: { key_id: …, region: … } (ECC_NIST_P256)
+  require_identity: false         # true: refuse enrolment without a verified cloud identity
+  ec2_identity_certs: aws-iid.pem # AWS instance identity certificates for your regions
+  ec2_accounts: ["111122223333"]  # optional allowlist
+  heartbeat_minutes: 5
+  silent_after_minutes: 15        # alert when an agent goes quiet; -1 off; at least 2 × heartbeat
+  evidence_s3: { bucket: …, prefix: agent/, region: …, kms_key_id: … }  # default: evidence.s3
+  updates:                        # printed by ssh-mcp agent-release sign
+    - { platform: linux/amd64, version: v0.7.0, url: "https://…", sha256: …, sig: "…" }
+```
+
+The task key is separate from the TLS keys. Whoever holds it can send any catalog task to
+any enrolled host within that host's floor; keep it in KMS for production.
+
+### Routing
+
+```yaml
+routing:
+  default: [agent, ssh, ssm_doc]  # the default when routing is omitted
+  rules:                          # first match wins
+    - { host: web-3, routes: [agent] }
+    - { tag: "env=prod", routes: [ssh] }      # never use agents on prod
+    - { group: dmz, routes: [agent, ssh] }    # tag group=dmz
+```
+
+Routes: `agent`, `ssh`, `ssm_doc`, `none`. The first route in the list that the host has
+and that is usable now (agent online, transport enabled) is used; `none` refuses every
+call. `list_hosts` and the console show the route chosen, the routes available, the last
+check-in and the trust level.
 
 ## `policy.yaml`
 

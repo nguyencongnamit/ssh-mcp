@@ -41,6 +41,15 @@ const (
 	ToolPersistence      = "persistence"
 	ToolIncidentSnapshot = "incident_snapshot"
 	ToolMemoryCapture    = "memory_capture"
+
+	// Windows only.
+	ToolEventLog       = "event_log"
+	ToolServices       = "services"
+	ToolScheduledTasks = "scheduled_tasks"
+	ToolAutoruns       = "autoruns"
+	ToolLocalAccounts  = "local_accounts"
+	ToolDefenderStatus = "defender_status"
+	ToolIISOverview    = "iis_overview"
 )
 
 // RootTools are answered by the root helper, not by agent-ro.
@@ -99,6 +108,19 @@ type Request struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args,omitempty"`
 }
+
+// WindowsAgentTools are the tools the Windows check-in agent runs itself
+// (Win32 and COM reads only). Only incident_snapshot stays on the SSM
+// documents.
+var WindowsAgentTools = []string{ToolHostOverview, ToolPS, ToolListDir, ToolReadFile, ToolTailFile,
+	ToolListeningPorts, ToolEventLog, ToolServices, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus,
+	ToolScheduledTasks, ToolIISOverview}
+
+// WindowsAgentPathTools take the Linux argument shapes on the Windows
+// agent; the other WindowsAgentTools take the SSM document parameters
+// (winssm.Call.Params), checked again on the host against the same
+// patterns.
+var WindowsAgentPathTools = []string{ToolHostOverview, ToolListDir, ToolReadFile, ToolTailFile}
 
 // PSArgs for ToolPS.
 type PSArgs struct {

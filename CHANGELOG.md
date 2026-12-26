@@ -8,6 +8,35 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **Check-in agent** (`ssh-mcp-agent`, opt-in per host): a second route to a machine with the same tools,
+  guards and answers. Outbound HTTPS only (mTLS, long-poll, proxy support), no listening socket. One-time join
+  tokens, 24 h client certificates renewed automatically, optional EC2 instance identity binding, revocation
+  and a server kill switch that act within seconds, a local disable file. Tasks are signed by a separate,
+  KMS-capable task key (host, tool, argument hash, nonce, expiry); unsigned, forged, replayed, expired and
+  wrong-host tasks are dropped. A fixed compiled-in catalog, validated by the agent; the host's root-owned
+  floor (paths, incident mode, memory capture) wins over the server's policy. Evidence goes from the host
+  straight to the bucket through presigned, checksummed parts. Heartbeats give a baseline (console diff) and a
+  silence alert. Optional evidence journal ring buffer and the `recent_activity` tool. systemd sandbox
+  (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
+  releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
+  Windows catalog through Win32 calls (processes with command line and user, sockets with owner, services,
+  event logs including Security through Event Log Readers, autoruns, local accounts, Defender, scheduled
+  tasks from the task definitions, IIS sites, pools and workers, UTF-16 text files), routed per call; the
+  incident snapshot stays on SSM documents. The installer grants the agent's account read on the task
+  definitions and, when IIS is installed, its configuration (`-NoTaskRead`, `-NoIISConfig`).
+  `scheduled_tasks` names the task author `created_by` on both routes (`author` was masked by redaction). An agent
+  answers a task for a tool it does not have with a refusal instead of a timeout. See [docs/agent.md](docs/agent.md).
+- Redaction keeps fixed Windows event constants (`AuthenticationPackageName`, `ElevatedToken` and two
+  more, only with known values) that the assignment rule used to mask.
+- **Console behind Cloudflare Access** (`console.access`): the console verifies the Access assertion on every
+  request (signature, issuer, audience, expiry, allowed emails) instead of Basic auth; one sign-in.
+- **Routing** per host, tag or group (`routing:`; default agent → ssh → ssm_doc), `transport: agent` for
+  hosts never reached over SSH, and route, available routes, last check-in and trust in `list_hosts` and the
+  console. [docs/coverage.md](docs/coverage.md) lists every tool per route.
+- `evidence.s3.endpoint` and `.ca_file` for S3-compatible stores.
+- Test bed: the target also runs the agent, an agent-only host with no inbound port, MinIO over TLS; e2e
+  parity between routes, implant detection and evidence over the agent route.
+
 - **Windows hosts, agentless**: thirteen fixed SSM Command documents (PowerShell, `ENV_VAR` parameters,
   hash-pinned per call) behind the existing tool names plus `event_log`, `services`, `scheduled_tasks`,
   `autoruns`, `local_accounts`, `defender_status` and `iis_overview`. Windows path validation on the server

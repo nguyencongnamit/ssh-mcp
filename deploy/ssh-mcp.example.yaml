@@ -31,3 +31,12 @@ sandbox:
 #   slack_webhook_file: /etc/ssh-mcp/slack-webhook
 #   teams_webhook_file: /etc/ssh-mcp/teams-webhook
 #   console_url: https://localhost:8444
+# agents:                            # opt-in check-in agents; see docs/agent.md
+#   listen: 0.0.0.0:8445             # reachable from hosts only
+#   server_names: [ssh-mcp.example.internal]
+#   ca_key: /etc/ssh-mcp/agent_ca.key
+#   ca_cert: /etc/ssh-mcp/agent_ca.pem
+#   task_kms: { key_id: <kms-key-arn>, region: <region> }
+# routing:                           # default: [agent, ssh, ssm_doc]
+#   rules:
+#     - { tag: "env=prod", routes: [ssh] }

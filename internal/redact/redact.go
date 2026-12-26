@@ -19,6 +19,8 @@ type Rule struct {
 	Name  string
 	Re    *regexp.Regexp
 	Group int
+	// Keep, when set, leaves a match as it is: it gets the submatches.
+	Keep func(sub []string) bool
 }
 
 // Redactor applies rules in order.
@@ -49,7 +51,7 @@ func Default() *Redactor {
 			r("openai-anthropic-key", `\bsk-(ant-)?[A-Za-z0-9_-]{20,}\b`, 0),
 			r("bearer", `(?i)\b(authorization|bearer)\b["']?\s*[:=]?\s*(bearer\s+)?([A-Za-z0-9._~+/=-]{16,})`, 3),
 			r("url-credentials", `(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+):([^\s@/]+)@`, 2),
-			r("assignment", `(?i)\b([A-Za-z0-9_.-]*(pass(word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential|auth)[A-Za-z0-9_.-]*)["']?\s*(=|:|=>)\s*("[^"\n]*"|'[^'\n]*'|[^\s,;&"']+)`, 5),
+			keep(r("assignment", `(?i)\b([A-Za-z0-9_.-]*(pass(word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential|auth)[A-Za-z0-9_.-]*)["']?\s*(=|:|=>)\s*("[^"\n]*"|'[^'\n]*'|[^\s,;&"']+)`, 5), windowsEventEnum),
 			// Command lines (ps output, shell history, unit files).
 			r("mysql-p", `\b(mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n]*?\s-p([^\s]+)`, 2),
 			r("sshpass-p", `\bsshpass\b[^\n]*?\s-p\s*([^\s]+)`, 1),
@@ -62,6 +64,25 @@ func Default() *Redactor {
 			r("shadow-hash", `\$(1|2[abxy]?|5|6|y|gy|7)\$[^\s:$]*\$[A-Za-z0-9./]{8,}`, 0),
 		},
 	}
+}
+
+func keep(r Rule, f func([]string) bool) Rule { r.Keep = f; return r }
+
+// Windows event fields whose names match the assignment rule but whose
+// values are only ever fixed constants (the authentication package, a
+// %%NNNN message insert, "-"). Only these names, and only with one of
+// these values, stay readable: anything else under the same name is still
+// redacted.
+var (
+	eventEnumFields = map[string]bool{
+		"authenticationpackagename": true, "elevatedtoken": true,
+		"remotecredentialguard": true, "tokenelevationtype": true,
+	}
+	eventEnumValue = regexp.MustCompile(`(?i)^(%%[0-9]{1,6}|-|ntlm|kerberos|negotiate|negoextender|microsoft_authentication_package_v1_0|cloudap|schannel|pku2u|wdigest)$`)
+)
+
+func windowsEventEnum(sub []string) bool {
+	return len(sub) > 5 && eventEnumFields[strings.ToLower(sub[1])] && eventEnumValue.MatchString(strings.Trim(sub[5], `"'`))
 }
 
 const mask = "[REDACTED]"
@@ -97,6 +118,17 @@ func replace(rule Rule, s string, total *int) string {
 			continue
 		}
 		v := s[gs:ge]
+		if rule.Keep != nil {
+			sub := make([]string, len(m)/2)
+			for i := range sub {
+				if m[2*i] >= 0 {
+					sub[i] = s[m[2*i]:m[2*i+1]]
+				}
+			}
+			if rule.Keep(sub) {
+				continue
+			}
+		}
 		if v == mask || strings.Trim(v, `"'`) == mask || strings.Trim(v, `"'`) == "" {
 			continue
 		}
