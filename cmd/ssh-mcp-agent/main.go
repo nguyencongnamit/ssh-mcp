@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"sort"
 	"syscall"
 	"time"
@@ -53,7 +54,9 @@ func run(args []string) (int, error) {
 		fmt.Println(version)
 		return 0, nil
 	case "catalog":
-		names := append([]string(nil), agentproto.Catalog...)
+		names := slices.DeleteFunc(append([]string(nil), agentproto.Catalog...), func(n string) bool {
+			return slices.Contains(agentproto.WindowsOnly, n)
+		})
 		if runtime.GOOS == "windows" {
 			names = append([]string(nil), agent.WinTools...)
 		}

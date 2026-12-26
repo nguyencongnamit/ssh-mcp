@@ -283,6 +283,10 @@ var Catalog = []string{
 	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus,
 }
 
+// WindowsOnly are the catalog entries only the Windows agent runs.
+var WindowsOnly = []string{protocol.ToolEventLog, protocol.ToolServices, protocol.ToolAutoruns,
+	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus}
+
 // ToolRecentActivity reads the agent's own evidence journal (off unless
 // the host turns it on).
 const ToolRecentActivity = "recent_activity"
