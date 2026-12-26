@@ -27,15 +27,13 @@ import (
 // use, and none is asked for.
 
 var (
-	modKernel32 = windows.NewLazySystemDLL("kernel32.dll")
-	modIPHlp    = windows.NewLazySystemDLL("iphlpapi.dll")
-	modWevt     = windows.NewLazySystemDLL("wevtapi.dll")
-	modNetapi   = windows.NewLazySystemDLL("netapi32.dll")
-	modWTS      = windows.NewLazySystemDLL("wtsapi32.dll")
+	modIPHlp  = windows.NewLazySystemDLL("iphlpapi.dll")
+	modWevt   = windows.NewLazySystemDLL("wevtapi.dll")
+	modNetapi = windows.NewLazySystemDLL("netapi32.dll")
+	modWTS    = windows.NewLazySystemDLL("wtsapi32.dll")
 
-	procK32GetProcessMemoryInfo = modKernel32.NewProc("K32GetProcessMemoryInfo")
-	procGetExtendedTCPTable     = modIPHlp.NewProc("GetExtendedTcpTable")
-	procGetExtendedUDPTable     = modIPHlp.NewProc("GetExtendedUdpTable")
+	procGetExtendedTCPTable = modIPHlp.NewProc("GetExtendedTcpTable")
+	procGetExtendedUDPTable = modIPHlp.NewProc("GetExtendedUdpTable")
 
 	procEvtQuery                 = modWevt.NewProc("EvtQuery")
 	procEvtNext                  = modWevt.NewProc("EvtNext")
@@ -53,61 +51,106 @@ var (
 
 // --- processes ----------------------------------------------------------
 
-// Processes implements WinSys.
+// Processes implements WinSys. One system-wide query gives every
+// process's name, parent, start, CPU, memory and session, and another its
+// image path, without opening it: the agent's account may not open other
+// accounts' processes. Only the command line and the user need an open
+// handle, so only they can be missing.
 func (Win32) Processes() ([]WinProc, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil, err
+	var buf []byte
+	need := uint32(1 << 20)
+	for i := 0; ; i++ {
+		buf = make([]byte, need)
+		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation, unsafe.Pointer(&buf[0]), need, &need)
+		if err == nil {
+			break
+		}
+		if err != windows.STATUS_INFO_LENGTH_MISMATCH || i > 5 {
+			return nil, fmt.Errorf("process list: %w", err)
+		}
+		need += 64 << 10
 	}
-	defer windows.CloseHandle(snap)
-	var e windows.ProcessEntry32
-	e.Size = uint32(unsafe.Sizeof(e))
+	dev := dosDevices()
 	var out []WinProc
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		p := WinProc{PID: e.ProcessID, PPID: e.ParentProcessID, Threads: e.Threads, Exe: windows.UTF16ToString(e.ExeFile[:])}
+	for off := uint32(0); ; {
+		e := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[off]))
+		p := WinProc{PID: uint32(e.UniqueProcessID), PPID: uint32(e.InheritedFromUniqueProcessID), Threads: e.NumberOfThreads,
+			Exe: e.ImageName.String(), Session: e.SessionID, MemBytes: uint64(e.WorkingSetSize),
+			CPU: time.Duration(e.UserTime+e.KernelTime) * 100}
+		if e.CreateTime > 0 {
+			p.Start = time.Unix(0, (e.CreateTime-116444736000000000)*100)
+		}
+		if p.PID == 0 {
+			p.Exe = "System Idle Process"
+		}
 		if p.PID > 4 {
+			p.Path = imagePath(p.PID, dev)
 			procDetails(&p)
 		}
 		out = append(out, p)
+		if e.NextEntryOffset == 0 {
+			break
+		}
+		off += e.NextEntryOffset
+		if int(off) >= len(buf) {
+			break
+		}
 	}
 	return out, nil
 }
 
-type processMemoryCounters struct {
-	CB                         uint32
-	PageFaultCount             uint32
-	PeakWorkingSetSize         uintptr
-	WorkingSetSize             uintptr
-	QuotaPeakPagedPoolUsage    uintptr
-	QuotaPagedPoolUsage        uintptr
-	QuotaPeakNonPagedPoolUsage uintptr
-	QuotaNonPagedPoolUsage     uintptr
-	PagefileUsage              uintptr
-	PeakPagefileUsage          uintptr
+type systemProcessIDInformation struct {
+	ProcessID uintptr
+	ImageName windows.NTUnicodeString
 }
 
-func filetime(f windows.Filetime) uint64 { return uint64(f.HighDateTime)<<32 | uint64(f.LowDateTime) }
+// imagePath asks the kernel for a process's image path by PID (no handle).
+func imagePath(pid uint32, dev map[string]string) string {
+	name := make([]uint16, 1024)
+	info := systemProcessIDInformation{ProcessID: uintptr(pid)}
+	info.ImageName.MaximumLength = uint16(len(name) * 2)
+	info.ImageName.Buffer = &name[0]
+	if windows.NtQuerySystemInformation(windows.SystemProcessIdInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) != nil {
+		return ""
+	}
+	nt := info.ImageName.String()
+	for prefix, drive := range dev {
+		if strings.HasPrefix(strings.ToLower(nt), strings.ToLower(prefix)+`\`) {
+			return drive + nt[len(prefix):]
+		}
+	}
+	return nt
+}
 
+// dosDevices maps \Device\HarddiskVolumeN to its drive letter.
+func dosDevices() map[string]string {
+	m := map[string]string{}
+	buf := make([]uint16, 512)
+	for c := 'A'; c <= 'Z'; c++ {
+		d := string(c) + ":"
+		dp, _ := windows.UTF16PtrFromString(d)
+		if n, err := windows.QueryDosDevice(dp, &buf[0], uint32(len(buf))); err == nil && n > 0 {
+			m[windows.UTF16ToString(buf[:n])] = d
+		}
+	}
+	return m
+}
+
+// procDetails adds what needs a handle: the command line and the user.
 func procDetails(p *WinProc) {
-	_ = windows.ProcessIdToSessionId(p.PID, &p.Session)
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, p.PID)
 	if err != nil {
-		p.Err = "process: " + err.Error()
+		p.Err = "cmd,user: " + err.Error()
 		return
 	}
 	defer windows.CloseHandle(h)
 	var miss []string
-	buf := make([]uint16, windows.MAX_LONG_PATH)
-	n := uint32(len(buf))
-	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err == nil {
-		p.Path = windows.UTF16ToString(buf[:n])
-	} else {
-		miss = append(miss, "path")
-	}
-	var c, x, k, u windows.Filetime
-	if err := windows.GetProcessTimes(h, &c, &x, &k, &u); err == nil {
-		p.Start = time.Unix(0, c.Nanoseconds())
-		p.CPU = time.Duration((filetime(k) + filetime(u)) * 100)
+	if p.Path == "" {
+		buf := make([]uint16, windows.MAX_LONG_PATH)
+		n := uint32(len(buf))
+		if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err == nil {
+			p.Path = windows.UTF16ToString(buf[:n])
+		}
 	}
 	var need uint32
 	_ = windows.NtQueryInformationProcess(h, windows.ProcessCommandLineInformation, nil, 0, &need)
@@ -120,11 +163,6 @@ func procDetails(p *WinProc) {
 		}
 	} else {
 		miss = append(miss, "cmd")
-	}
-	var mc processMemoryCounters
-	mc.CB = uint32(unsafe.Sizeof(mc))
-	if r, _, _ := procK32GetProcessMemoryInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&mc)), uintptr(mc.CB)); r != 0 {
-		p.MemBytes = uint64(mc.WorkingSetSize)
 	}
 	var tok windows.Token
 	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err == nil {

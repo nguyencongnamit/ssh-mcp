@@ -43,7 +43,7 @@ heartbeat, diffed in the console) and a **silence alert** for hosts that stop ch
 | Tool | Route: ssm_doc | Route: agent (Win32) | Runs as |
 |---|---|---|---|
 | `host_overview` | ✓ | ✓ | SSM-doc-root / agent service account |
-| `ps` | ✓ | ✓ path, command line, user, start, CPU, memory; `unreadable` where denied | SSM-doc-root / agent service account |
+| `ps` | ✓ | ✓ path, parent, start, CPU, memory for all; command line and user only for the agent's own account (`unreadable` otherwise) | SSM-doc-root / agent service account |
 | `read_file`, `tail_file`, `list_dir` | ✓ | ✓ same path rules plus no reparse points; UTF-16 decoded | SSM-doc-root / agent service account |
 | `listening_ports` | ✓ | ✓ listening and established, with owning process | SSM-doc-root / agent service account |
 | `services` | ✓ | ✓ | SSM-doc-root / agent service account |

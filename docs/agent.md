@@ -204,7 +204,7 @@ account; **Windows Server still needs a manual run.**
 | Tool | Win32 source | What the service account cannot read |
 |---|---|---|
 | `host_overview` | `RtlGetVersion`, `GlobalMemoryStatusEx`, disk free space | — |
-| `ps` | Toolhelp snapshot, then per process: image path, command line (`NtQueryInformationProcess`), user (token), start, CPU, memory | protected processes and other users' tokens: listed with `unreadable` |
+| `ps` | `NtQuerySystemInformation`: name, parent, start, CPU, memory, session and image path of every process, without opening it; command line and user through a query handle | command line and user of other accounts' processes (needs admin): `unreadable` |
 | `listening_ports` | `GetExtendedTcpTable` / `GetExtendedUdpTable` with owning PID | — |
 | `services` | Service Control Manager, query rights only | a service whose DACL denies it: `unreadable` |
 | `event_log` | `EvtQuery` (XPath built from the validated IDs and times), `EvtRender`, `EvtFormatMessage` | Security needs Event Log Readers (below) |
