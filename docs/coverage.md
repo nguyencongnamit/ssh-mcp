@@ -8,7 +8,7 @@ Routes:
 
 - **ssh**: agentless, SSH over SSM, direct or a jump host (Linux).
 - **agent**: the [check-in agent](agent.md), outbound HTTPS from the host (Linux; on Windows
-  the five tools below, routed per call).
+  the tools marked below, routed per call).
 - **ssm_doc**: fixed SSM Command documents (Windows).
 
 Trust is what the host-side code runs as: `agent-ro` (unprivileged), `root-report` (the
@@ -40,18 +40,27 @@ heartbeat, diffed in the console) and a **silence alert** for hosts that stop ch
 
 ## Windows
 
-| Tool | Route: ssm_doc | Route: agent | Runs as |
+| Tool | Route: ssm_doc | Route: agent (Win32) | Runs as |
 |---|---|---|---|
-| `host_overview`, `ps` | ✓ | ✓ (Win32, no PowerShell) | SSM-doc-root / agent service account |
-| `read_file`, `tail_file`, `list_dir` | ✓ | ✓ (same path rules plus no reparse points) | SSM-doc-root / agent service account |
-| `listening_ports`, `net_connections`, `proc_detail`, `persistence` | ✓ | ✗ | SSM-doc-root |
-| `event_log`, `services`, `scheduled_tasks`, `autoruns`, `local_accounts`, `defender_status`, `iis_overview` | ✓ | ✗ | SSM-doc-root |
+| `host_overview` | ✓ | ✓ | SSM-doc-root / agent service account |
+| `ps` | ✓ | ✓ path, command line, user, start, CPU, memory; `unreadable` where denied | SSM-doc-root / agent service account |
+| `read_file`, `tail_file`, `list_dir` | ✓ | ✓ same path rules plus no reparse points; UTF-16 decoded | SSM-doc-root / agent service account |
+| `listening_ports` | ✓ | ✓ listening and established, with owning process | SSM-doc-root / agent service account |
+| `services` | ✓ | ✓ | SSM-doc-root / agent service account |
+| `event_log` | ✓ | ✓ Security with Event Log Readers (installer default) | SSM-doc-root / agent service account |
+| `autoruns` | ✓ | ✓ without WMI subscriptions; other users' hives `unreadable` | SSM-doc-root / agent service account |
+| `local_accounts` | ✓ | ✓ users and privileged groups; sessions refused to the account | SSM-doc-root / agent service account |
+| `defender_status` | ✓ | ✓ settings and detections; exclusions `unreadable` (SYSTEM only) | SSM-doc-root / agent service account |
+| `scheduled_tasks`, `iis_overview` | ✓ | ✗ | SSM-doc-root |
 | `incident_snapshot` | ✓ | ✗ | SSM-doc-root |
+| `net_connections`, `proc_detail`, `persistence` | ✗ (Linux tools: use `listening_ports`, `ps`, `autoruns`) | ✗ | — |
 | `memory_capture` | ✗ | ✗ | — |
 
-The route is chosen per call: the five agent tools go to a checking-in agent, the rest
-to `ssm_doc`. A Windows host with `transport: agent` (no SSM, for example on-premises)
-has only the five; the others are refused with the reason.
+The route is chosen per call: the agent tools go to a checking-in agent, the rest to
+`ssm_doc`. A Windows host with `transport: agent` (no SSM, for example on-premises) has
+only the agent tools; the others are refused with the reason. The SSM route runs as
+SYSTEM and so reads what the agent's account cannot (other users' hives, Defender
+exclusions, WMI); where a host has both, pick the route per call with that in mind.
 
 ## Forensic hosts
 

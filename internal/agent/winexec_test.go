@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,6 +27,19 @@ func (fakeWinSys) Overview() (string, error) {
 func (fakeWinSys) Processes() ([]WinProc, error) {
 	return []WinProc{{PID: 4, PPID: 0, Threads: 150, Exe: "System"}, {PID: 812, PPID: 4, Threads: 3, Exe: "w3wp\x1b[2J.exe"}}, nil
 }
+func (fakeWinSys) Sockets() ([]WinSocket, error) {
+	return []WinSocket{{Proto: "tcp", State: "listen", Local: "0.0.0.0:80", PID: 812}}, nil
+}
+func (fakeWinSys) Services() ([]WinService, error)             { return nil, nil }
+func (fakeWinSys) LogInfo(string) WinLogInfo                   { return WinLogInfo{} }
+func (fakeWinSys) Events(WinEventQuery) ([]WinEventRaw, error) { return nil, nil }
+func (fakeWinSys) RegValues(string) ([]WinRegValue, error)     { return nil, os.ErrNotExist }
+func (fakeWinSys) RegSubkeys(string) ([]string, error)         { return nil, os.ErrNotExist }
+func (fakeWinSys) ReadDir(string) ([]fs.DirEntry, error)       { return nil, os.ErrNotExist }
+func (fakeWinSys) Env(string) string                           { return "" }
+func (fakeWinSys) Users() ([]WinUser, error)                   { return nil, nil }
+func (fakeWinSys) Groups([]string) []WinGroup                  { return nil }
+func (fakeWinSys) Sessions() ([]WinSession, error)             { return nil, nil }
 
 // winBed maps C:\ to a temporary directory.
 func winBed(t *testing.T) (*WinExecutor, *ca.CA, *ca.CA, string) {
@@ -107,7 +121,7 @@ func TestWinExecutor(t *testing.T) {
 	for name, task := range map[string]*agentproto.Task{
 		"outside the floor (certificate allows C:\\)": winTask(t, good, "read_file", `{"path":"C:\\users\\admin\\secret.txt"}`, all),
 		"certificate does not allow":                  winTask(t, good, "read_file", `{"path":"`+jsonEsc(log)+`"}`, `{"allow":["/d/"]}`),
-		"no Windows path policy on the certificate":  winTask(t, good, "read_file", `{"path":"`+jsonEsc(log)+`"}`, ""),
+		"no Windows path policy on the certificate":   winTask(t, good, "read_file", `{"path":"`+jsonEsc(log)+`"}`, ""),
 		"certificate from another CA":                 winTask(t, other, "read_file", `{"path":"`+jsonEsc(log)+`"}`, all),
 		"no certificate":                              {Tool: "ps", Args: json.RawMessage(`{}`)},
 		"dot segments":                                winTask(t, good, "read_file", `{"path":"C:\\inetpub\\..\\users\\admin\\secret.txt"}`, all),

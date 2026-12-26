@@ -233,6 +233,14 @@ func (a *Agent) heartbeat(ctx context.Context) (*agentproto.HeartbeatReply, erro
 // reported, so the caller sees why instead of waiting.
 func (a *Agent) handle(ctx context.Context, s agentproto.Signed) {
 	t, err := agentproto.Verify(s, a.taskKey, a.Cfg.Host, a.now(), a)
+	if errors.Is(err, agentproto.ErrUnknownTool) && t != nil {
+		// Authentic and fresh, only not something this agent runs: say so.
+		a.Log.Warn("task refused", "id", t.ID, "err", err)
+		if rerr := a.Client.Report(context.WithoutCancel(ctx), agentproto.Result{TaskID: t.ID, Refused: true, Error: err.Error()}); rerr != nil {
+			a.Log.Warn("report failed", "id", t.ID, "err", rerr)
+		}
+		return
+	}
 	if err != nil {
 		// No answer: a task that fails verification is not authentic, so
 		// its ID is not trusted either. The server's call times out.

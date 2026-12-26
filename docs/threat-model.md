@@ -88,13 +88,20 @@ process. This is the only place ssh-mcp code runs as root on a target.
 
 ## Windows hosts
 
-Windows targets are agentless: fixed SSM Command documents run as `SYSTEM`.
+Windows targets are reached agentless by default: fixed SSM Command documents run as `SYSTEM`.
 The host OS does not enforce read-only; IAM (only `ssh-mcp-win-*` documents,
 AWS-owned documents denied), typed `ENV_VAR` parameters, per-call hash
 pinning and linted read-only scripts do. A defect in a document script is a
 `SYSTEM`-level defect. Output passes through SSM command history before the
 server's redaction; scripts redact common secrets first. Details and the
 full layer table: [windows.md](windows.md).
+
+With the check-in agent, a Windows host is read by a service under its own
+virtual account instead: no `SYSTEM`, a restricted (write-restricted) service
+SID, one privilege, Win32 read calls only, no process started. What that
+account cannot open is reported as `unreadable`. It joins Event Log Readers by
+default, which gives it the Security log (logon names, source addresses);
+`-NoEventLogReaders` removes that read.
 
 ## Check-in agent
 
@@ -135,7 +142,8 @@ identity, enrolment rests on the join token. The EC2 identity document is
 readable by any code on that instance, so it binds the enrolment to the
 instance, not to the agent process. The evidence journal polls `/proc` and can
 miss short-lived processes; it is not tamper-proof against root on the host.
-The Windows service has unit tests only.
+The Windows service is tested on Windows 11 under its real account, not yet on
+Windows Server.
 
 ## Forensic hosts
 

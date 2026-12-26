@@ -47,22 +47,6 @@ func (Win32) Overview() (string, error) {
 	return b.String(), nil
 }
 
-// Processes implements WinSys.
-func (Win32) Processes() ([]WinProc, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer windows.CloseHandle(snap)
-	var e windows.ProcessEntry32
-	e.Size = uint32(unsafe.Sizeof(e))
-	var out []WinProc
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		out = append(out, WinProc{PID: e.ProcessID, PPID: e.ParentProcessID, Threads: e.Threads, Exe: windows.UTF16ToString(e.ExeFile[:])})
-	}
-	return out, nil
-}
-
 type memoryStatusEx struct {
 	Length               uint32
 	MemoryLoad           uint32

@@ -197,17 +197,44 @@ the host on the server.
 
 ## Windows status
 
-The Windows service runs `host_overview`, `ps`, `list_dir`, `read_file` and `tail_file`
-through Win32 calls only (no PowerShell, no child process), with the same path checks as
-the SSM documents plus a no-reparse-point walk. The router picks per call: those five
-tools go to the agent when it is checking in (and the host's routes allow it); every
-other Windows tool goes to the SSM documents. A Windows host with `transport: agent`
-(no SSM) gets only the five. The per-call certificate carries the server's
-`windows_paths` policy in its own extension (`ssh-mcp-winpaths@ssh-mcp`); the agent
-enforces it with its local floor and refuses a certificate without one. On the agent
-route `ps` lists in PID order and `list_dir` by name, one page: a `cursor` or `sort`
-argument is refused there rather than ignored. Unit tests run on the Windows CI runner;
-**the service needs a manual test on a real Windows Server host.**
+The Windows service runs most of the Windows catalog through Win32 calls only: no
+PowerShell, no WMI, no child process. Tested on Windows 11 ARM64 under the real service
+account; **Windows Server still needs a manual run.**
+
+| Tool | Win32 source | What the service account cannot read |
+|---|---|---|
+| `host_overview` | `RtlGetVersion`, `GlobalMemoryStatusEx`, disk free space | — |
+| `ps` | Toolhelp snapshot, then per process: image path, command line (`NtQueryInformationProcess`), user (token), start, CPU, memory | protected processes and other users' tokens: listed with `unreadable` |
+| `listening_ports` | `GetExtendedTcpTable` / `GetExtendedUdpTable` with owning PID | — |
+| `services` | Service Control Manager, query rights only | a service whose DACL denies it: `unreadable` |
+| `event_log` | `EvtQuery` (XPath built from the validated IDs and times), `EvtRender`, `EvtFormatMessage` | Security needs Event Log Readers (below) |
+| `autoruns` | registry Run/RunOnce, Winlogon, AppInit, LSA, IFEO; startup folders; non-default services | other users' hives and profiles: `unreadable` rows. WMI subscriptions: `not_collected` (SSM route) |
+| `local_accounts` | `NetUserEnum`, `NetLocalGroupGetMembers` (groups by SID), WTS sessions | sessions: refused for the virtual account (use `event_log` 4624/4634) |
+| `defender_status` | Defender registry keys; detections (1116, 1117) and configuration changes (5001, 5007, 5013) from its event channel | exclusions (SYSTEM only): `unreadable` |
+| `read_file`, `tail_file`, `list_dir` | files, with the SSM documents' path checks plus a no-reparse-point walk; UTF-16 text is decoded and marked | paths outside `windows_paths` |
+
+`scheduled_tasks`, `iis_overview` and `incident_snapshot` stay on the SSM documents. A
+Windows host with `transport: agent` (no SSM) refuses those with the reason.
+
+What the account cannot read is reported as a row, never dropped, so "no persistence
+found" and "could not look" are told apart.
+
+The non-file tools take the SSM document parameters, which the server validates and the
+agent checks again against the same patterns, and page their output with the same
+`cursor` marker. On the file tools `list_dir` lists by name, one page: a `cursor` or
+`sort` argument is refused there rather than ignored. The per-call certificate carries
+the server's `windows_paths` policy in its own extension (`ssh-mcp-winpaths@ssh-mcp`); the
+agent enforces it with its local floor and refuses a certificate without one.
+
+**Event Log Readers.** The installer adds `NT SERVICE\ssh-mcp-agent` to the built-in
+Event Log Readers group (by SID `S-1-5-32-573`), so `event_log` reads the Security channel:
+logons, privilege use, process creation. That is read access to who logged on from where;
+`-NoEventLogReaders` leaves it out, and the uninstaller removes it. The service SID is
+restricted (write-restricted token): reads use the account's groups, writes need the
+service SID itself.
+
+An agent that receives an authentic task for a tool it does not have (an older version)
+answers with a refusal naming the tool instead of letting the call time out.
 
 ## macOS (design note, not built)
 

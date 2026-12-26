@@ -18,8 +18,13 @@ All notable changes are documented here. The format follows
   straight to the bucket through presigned, checksummed parts. Heartbeats give a baseline (console diff) and a
   silence alert. Optional evidence journal ring buffer and the `recent_activity` tool. systemd sandbox
   (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
-  releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service with a Go-only catalog
-  subset, routed per call (the rest stays on SSM documents; needs a manual test). See [docs/agent.md](docs/agent.md).
+  releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
+  Windows catalog through Win32 calls (processes with command line and user, sockets with owner, services,
+  event logs including Security through Event Log Readers, autoruns, local accounts, Defender, UTF-16 text
+  files), routed per call; scheduled tasks, IIS and the incident snapshot stay on SSM documents. An agent
+  answers a task for a tool it does not have with a refusal instead of a timeout. See [docs/agent.md](docs/agent.md).
+- Redaction keeps fixed Windows event constants (`AuthenticationPackageName`, `ElevatedToken` and two
+  more, only with known values) that the assignment rule used to mask.
 - **Console behind Cloudflare Access** (`console.access`): the console verifies the Access assertion on every
   request (signature, issuer, audience, expiry, allowed emails) instead of Basic auth; one sign-in.
 - **Routing** per host, tag or group (`routing:`; default agent → ssh → ssm_doc), `transport: agent` for

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/agentproto"
@@ -19,10 +18,11 @@ import (
 	"github.com/nguyencongnamit/ssh-mcp/internal/winssm"
 )
 
-// The Windows agent runs a subset of the catalog in Go, through Win32
-// calls only: no PowerShell, no process is started. The rest of the
-// Windows tools stay on the SSM document route: the server routes each
-// call by tool (route.Router.ChooseTool). Paths are checked against the
+// The Windows agent runs the Windows catalog in Go, through Win32 calls
+// only: no PowerShell, no WMI, no process is started. The tools it does
+// not run (scheduled_tasks, iis_overview, incident_snapshot) stay on the
+// SSM document route: the server routes each call by tool
+// (route.Router.ChooseTool). Paths are checked against the
 // Windows path policy the certificate carries (WinPathsExtension), never
 // the Linux one. Paths take
 // the same checks as the SSM documents (winssm.CleanPath: no UNC, device,
@@ -35,13 +35,11 @@ var WinTools = protocol.WindowsAgentTools
 type WinSys interface {
 	Overview() (string, error)
 	Processes() ([]WinProc, error)
-}
-
-// WinProc is one process.
-type WinProc struct {
-	PID, PPID uint32
-	Threads   uint32
-	Exe       string
+	Sockets() ([]WinSocket, error)
+	Services() ([]WinService, error)
+	WinEvents
+	WinRegistry
+	WinAccounts
 }
 
 // WinExecutor is the Windows agent's executor.
@@ -148,28 +146,61 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 		}
 		return e.Sys.Overview()
 	case protocol.ToolPS:
-		var a protocol.PSArgs
-		if err := decodeArgs(t.Args, &a); err != nil {
+		p, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
 			return "", err
-		}
-		if a.Limit <= 0 || a.Limit > 500 {
-			a.Limit = 100
 		}
 		ps, err := e.Sys.Processes()
 		if err != nil {
 			return "", err
 		}
-		sort.Slice(ps, func(i, j int) bool { return ps[i].PID < ps[j].PID })
-		var b strings.Builder
-		fmt.Fprintf(&b, "%8s %8s %7s  %s\n", "PID", "PPID", "THREADS", "IMAGE")
-		for i, p := range ps {
-			if i >= a.Limit {
-				fmt.Fprintf(&b, "(%d more)\n", len(ps)-a.Limit)
-				break
-			}
-			fmt.Fprintf(&b, "%8d %8d %7d  %s\n", p.PID, p.PPID, p.Threads, printable(p.Exe))
+		return formatPS(ps, p, off), nil
+	case protocol.ToolListeningPorts:
+		p, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
 		}
-		return b.String(), nil
+		socks, err := e.Sys.Sockets()
+		if err != nil {
+			return "", err
+		}
+		ps, _ := e.Sys.Processes()
+		return formatSockets(socks, ps, p["Scope"], off), nil
+	case protocol.ToolServices:
+		p, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		svcs, err := e.Sys.Services()
+		if err != nil {
+			return "", err
+		}
+		return formatServices(svcs, p["State"], off), nil
+	case protocol.ToolEventLog:
+		p, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		return formatEvents(e.Sys, p, off)
+	case protocol.ToolAutoruns:
+		_, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		svcs, serr := e.Sys.Services()
+		return formatAutoruns(e.Sys, svcs, serr, off), nil
+	case protocol.ToolLocalAccounts:
+		_, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		return formatAccounts(e.Sys, off), nil
+	case protocol.ToolDefenderStatus:
+		p, off, err := winParams(t.Tool, t.Args)
+		if err != nil {
+			return "", err
+		}
+		return formatDefender(e.Sys, e.Sys, atoiIn(p["MaxDetections"], 50, 1, 500), off), nil
 	case protocol.ToolListDir:
 		var a protocol.DirArgs
 		if err := decodeArgs(t.Args, &a); err != nil {
@@ -229,11 +260,19 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 		if a.Length > 0 && a.Length < n {
 			n = a.Length
 		}
+		head := make([]byte, 2)
+		hn, _ := io.ReadFull(f, head)
 		if _, err := f.Seek(a.Offset, io.SeekStart); err != nil {
 			return "", err
 		}
 		b, err := io.ReadAll(io.LimitReader(f, n))
-		return string(b), err
+		if err != nil {
+			return "", err
+		}
+		if enc := textEncoding(head[:hn], b); enc != "" {
+			return decodeUTF16(b, a.Offset, enc) + "\n" + decodedNote(enc), nil
+		}
+		return string(b), nil
 	case protocol.ToolTailFile:
 		var a protocol.TailArgs
 		if err := decodeArgs(t.Args, &a); err != nil {
@@ -255,6 +294,8 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 		if err != nil {
 			return "", err
 		}
+		head := make([]byte, 2)
+		hn, _ := io.ReadFull(f, head)
 		start := fi.Size() - int64(protocol.MaxFileBytes)
 		if start < 0 {
 			start = 0
@@ -265,6 +306,9 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 		b, err := io.ReadAll(io.LimitReader(f, int64(protocol.MaxFileBytes)))
 		if err != nil {
 			return "", err
+		}
+		if enc := textEncoding(head[:hn], b); enc != "" {
+			return tailLines(decodeUTF16(b, start, enc), a.Lines) + decodedNote(enc), nil
 		}
 		lines := bytes.Split(bytes.TrimRight(b, "\r\n"), []byte("\n"))
 		if len(lines) > a.Lines {
@@ -286,7 +330,12 @@ func (e *WinExecutor) Inventory(context.Context) (string, string) {
 	if err != nil {
 		ov = "[" + err.Error() + "]"
 	}
-	return ov, "(listening ports: not on the Windows agent yet)"
+	socks, err := e.Sys.Sockets()
+	if err != nil {
+		return ov, "[" + err.Error() + "]"
+	}
+	ps, _ := e.Sys.Processes()
+	return ov, formatSockets(socks, ps, "listen", 0)
 }
 
 func printable(s string) string {

@@ -8,12 +8,17 @@ The service runs as its own virtual account (NT SERVICE\ssh-mcp-agent),
 with a restricted service SID and only SeChangeNotifyPrivilege. Its
 configuration (the host's floor) is writable only by Administrators and
 SYSTEM; its state directory only by the service. An inbound firewall rule
-blocks the binary outright. The Windows agent runs a subset of the tools in
-Go (host_overview, ps, list_dir, read_file, tail_file): no PowerShell, no
-process is started. The server keeps Windows hosts on the SSM document
-route until this catalog covers the Windows tools.
+blocks the binary outright. The Windows agent runs the Windows tools in Go
+through Win32 calls (see docs/agent.md): no PowerShell, no WMI, no process
+is started. scheduled_tasks, iis_overview and incident_snapshot stay on the
+SSM document route.
 
-NEEDS MANUAL TEST on a real Windows Server host before use.
+The account is added to the built-in Event Log Readers group (by SID,
+S-1-5-32-573), so event_log can read the Security channel (logons,
+process creation). -NoEventLogReaders leaves it out: event_log then reads
+System, Application and the other channels open to every user.
+
+Tested on Windows 11 (ARM64); NEEDS MANUAL TEST on Windows Server.
 
 .EXAMPLE
 .\install-agent.ps1 -AgentExe .\ssh-mcp-agent.exe -AgentSha256 <hex> `
@@ -30,7 +35,8 @@ param(
   [Parameter(Mandatory)] [string] $HostId,
   [string] $JoinToken = '',
   [string] $Proxy = '',
-  [ValidateSet('auto', 'ec2', 'none')] [string] $Identity = 'auto'
+  [ValidateSet('auto', 'ec2', 'none')] [string] $Identity = 'auto',
+  [switch] $NoEventLogReaders
 )
 $ErrorActionPreference = 'Stop'
 $name = 'ssh-mcp-agent'
@@ -80,6 +86,16 @@ if ($LASTEXITCODE -ne 0) { throw "sc.exe config $name failed" }
 # only on crashes, three times, then stay down.
 & sc.exe failure $name reset= 86400 actions= restart/15000/restart/60000// | Out-Null
 & sc.exe failureflag $name 0 | Out-Null
+
+# Event Log Readers by SID: the group's name depends on the language.
+$elr = Get-LocalGroup -SID 'S-1-5-32-573'
+if ($NoEventLogReaders) {
+  Remove-LocalGroupMember -Group $elr -Member $account -ErrorAction SilentlyContinue
+} else {
+  Write-Host "==> $account joins $($elr.Name) (reads the Security event log)"
+  try { Add-LocalGroupMember -Group $elr -Member $account -ErrorAction Stop }
+  catch [Microsoft.PowerShell.Commands.MemberExistsException] { }
+}
 
 Write-Host '==> configuration (Administrators and SYSTEM write; the service reads)'
 New-Item -ItemType Directory -Force -Path $conf | Out-Null

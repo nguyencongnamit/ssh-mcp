@@ -63,15 +63,16 @@ var linuxRootHint = map[string]string{
 	protocol.ToolPersistence:    "use autoruns, scheduled_tasks and services",
 }
 
-// Windows-only tools (fixed SSM documents, see internal/winssm).
+// Windows-only tools (fixed SSM documents, see internal/winssm; most also
+// on the Windows check-in agent).
 const (
-	ToolEventLog       = "event_log"
-	ToolServices       = "services"
-	ToolScheduledTasks = "scheduled_tasks"
-	ToolAutoruns       = "autoruns"
-	ToolLocalAccounts  = "local_accounts"
-	ToolDefenderStatus = "defender_status"
-	ToolIISOverview    = "iis_overview"
+	ToolEventLog       = protocol.ToolEventLog
+	ToolServices       = protocol.ToolServices
+	ToolScheduledTasks = protocol.ToolScheduledTasks
+	ToolAutoruns       = protocol.ToolAutoruns
+	ToolLocalAccounts  = protocol.ToolLocalAccounts
+	ToolDefenderStatus = protocol.ToolDefenderStatus
+	ToolIISOverview    = protocol.ToolIISOverview
 )
 
 // WindowsExecer runs Windows tool documents (winssm.Runner in production).
@@ -626,7 +627,7 @@ func (s *Server) runWindows(ctx context.Context, cc *callCtx, tool string, raw j
 			return s.finish(ctx, cc, "", "", rerr)
 		}
 		if useAgent {
-			agentArgs, aerr := winAgentArgs(tool, raw)
+			agentArgs, aerr := winAgentArgs(tool, raw, call)
 			if aerr != nil {
 				return s.refuse(ctx, cc, aerr.Error())
 			}
@@ -654,9 +655,20 @@ func (s *Server) runWindows(ctx context.Context, cc *callCtx, tool string, raw j
 }
 
 // winAgentArgs maps validated Windows tool arguments to the Windows
-// agent's (the Linux protocol shapes). The agent pages and sorts in one
-// fixed way: a cursor or sort it cannot honour is refused, not dropped.
-func winAgentArgs(tool string, raw json.RawMessage) (json.RawMessage, error) {
+// agent's. The file tools take the Linux protocol shapes (the agent pages
+// and sorts them in one fixed way: a cursor or sort it cannot honour is
+// refused, not dropped); the others take the SSM document parameters
+// call already checked, which the agent checks again.
+func winAgentArgs(tool string, raw json.RawMessage, call *winssm.Call) (json.RawMessage, error) {
+	if !slices.Contains(protocol.WindowsAgentPathTools, tool) {
+		p := map[string]string{}
+		for k, v := range call.Params {
+			if k != "Contract" {
+				p[k] = v
+			}
+		}
+		return json.Marshal(p)
+	}
 	var m map[string]json.RawMessage
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -665,7 +677,6 @@ func winAgentArgs(tool string, raw json.RawMessage) (json.RawMessage, error) {
 	}
 	keep := map[string][]string{
 		protocol.ToolHostOverview: {},
-		protocol.ToolPS:           {"limit"},
 		protocol.ToolListDir:      {"path"},
 		protocol.ToolReadFile:     {"path", "offset", "length"},
 		protocol.ToolTailFile:     {"path", "lines"},

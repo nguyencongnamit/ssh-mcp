@@ -78,13 +78,15 @@ func TestVerifyRefuses(t *testing.T) {
 		"future":        {resign(k, func(t *Task) { t.IssuedAt += 300; t.Expires += 300 }), ErrExpired},
 		"too long":      {resign(k, func(t *Task) { t.Expires = now.Add(2 * time.Hour).Unix() }), ErrMalformed},
 		"args hash":     {resign(k, func(t *Task) { t.Args = json.RawMessage(`{"sort":"mem"}`) }), ErrMalformed},
-		"unknown tool":  {resign(k, func(t *Task) { t.Tool = "exec" }), ErrMalformed},
-		"shell tool":    {resign(k, func(t *Task) { t.Tool = "sh" }), ErrMalformed},
-		"version":       {resign(k, func(t *Task) { t.V = 2 }), ErrMalformed},
-		"short nonce":   {resign(k, func(t *Task) { t.Nonce = "x" }), ErrMalformed},
-		"bad id":        {resign(k, func(t *Task) { t.ID = "../x" }), ErrMalformed},
-		"no timeout":    {resign(k, func(t *Task) { t.TimeoutSec = 0 }), ErrMalformed},
-		"upload on ps":  {resign(k, func(t *Task) { t.Upload = &Upload{Key: "a/b"} }), ErrMalformed},
+		// Authentic but not in the catalog: refused, and the task comes
+		// back so the agent can answer (checked below).
+		"unknown tool": {resign(k, func(t *Task) { t.Tool = "exec" }), ErrUnknownTool},
+		"shell tool":   {resign(k, func(t *Task) { t.Tool = "sh" }), ErrUnknownTool},
+		"version":      {resign(k, func(t *Task) { t.V = 2 }), ErrMalformed},
+		"short nonce":  {resign(k, func(t *Task) { t.Nonce = "x" }), ErrMalformed},
+		"bad id":       {resign(k, func(t *Task) { t.ID = "../x" }), ErrMalformed},
+		"no timeout":   {resign(k, func(t *Task) { t.TimeoutSec = 0 }), ErrMalformed},
+		"upload on ps": {resign(k, func(t *Task) { t.Upload = &Upload{Key: "a/b"} }), ErrMalformed},
 		"snapshot no upload": {resign(k, func(t *Task) {
 			t.Tool, t.Args, t.ArgsSHA256 = "incident_snapshot", json.RawMessage(`{}`), ArgsHash([]byte(`{}`))
 		}), ErrMalformed},
@@ -93,10 +95,20 @@ func TestVerifyRefuses(t *testing.T) {
 		}), ErrMalformed},
 	}
 	for name, c := range cases {
-		_, err := Verify(c.s, k.Public(), "web-1", now, &MemoryNonces{})
+		tk, err := Verify(c.s, k.Public(), "web-1", now, &MemoryNonces{})
 		if !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
+		if (tk != nil) != (c.want == ErrUnknownTool) {
+			t.Errorf("%s: task returned with a refusal: %v", name, tk)
+		}
+	}
+	// A replayed unknown-tool task is a replay, not an answerable refusal.
+	n := &MemoryNonces{}
+	unk := cases["unknown tool"].s
+	_, _ = Verify(unk, k.Public(), "web-1", now, n)
+	if tk, err := Verify(unk, k.Public(), "web-1", now, n); !errors.Is(err, ErrReplay) || tk != nil {
+		t.Errorf("replayed unknown tool: %v %v", tk, err)
 	}
 	// Unknown fields are refused even when signed.
 	payload := `{"v":1,"id":"tsk_abcdefgh","host":"web-1","tool":"ps","args":{},"args_sha256":"` + ArgsHash([]byte(`{}`)) +

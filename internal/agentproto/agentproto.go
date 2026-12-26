@@ -182,6 +182,11 @@ var (
 	ErrExpired      = errors.New("task expired or not yet valid")
 	ErrReplay       = errors.New("task nonce already used")
 	ErrMalformed    = errors.New("malformed task")
+	// ErrUnknownTool: an authentic, fresh task for a tool this agent's
+	// catalog does not have (an older agent). Verify returns the task with
+	// it, so the agent can answer with a refusal instead of leaving the
+	// server's call to time out.
+	ErrUnknownTool = errors.New("tool is not in this agent's catalog")
 )
 
 // NonceStore remembers nonces until they expire. Seen must be atomic:
@@ -241,15 +246,15 @@ func Verify(s Signed, pub crypto.PublicKey, host string, now time.Time, nonces N
 	if t.Upload != nil && !validKey(t.Upload.Key) {
 		return nil, fmt.Errorf("%w: upload key", ErrMalformed)
 	}
-	if !InCatalog(t.Tool) {
-		return nil, fmt.Errorf("%w: unknown tool %q", ErrMalformed, t.Tool)
-	}
 	seen, err := nonces.Seen(t.Nonce, time.Unix(t.Expires, 0).Add(ClockSkew))
 	if err != nil {
 		return nil, fmt.Errorf("nonce store: %w", err)
 	}
 	if seen {
 		return nil, ErrReplay
+	}
+	if !InCatalog(t.Tool) {
+		return &t, fmt.Errorf("%w: %q (update the agent)", ErrUnknownTool, t.Tool)
 	}
 	return &t, nil
 }
@@ -273,6 +278,9 @@ var Catalog = []string{
 	protocol.ToolNetConnections, protocol.ToolProcDetail, protocol.ToolPersistence,
 	protocol.ToolIncidentSnapshot, protocol.ToolMemoryCapture,
 	ToolRecentActivity,
+	// Windows agent only (Win32 reads; see internal/agent/wintools.go).
+	protocol.ToolEventLog, protocol.ToolServices, protocol.ToolAutoruns,
+	protocol.ToolLocalAccounts, protocol.ToolDefenderStatus,
 }
 
 // ToolRecentActivity reads the agent's own evidence journal (off unless
