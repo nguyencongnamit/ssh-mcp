@@ -52,8 +52,8 @@ type Console struct {
 	// Access, when set, replaces Basic auth: every request must carry a
 	// verified identity-aware proxy assertion (see AccessVerifier).
 	Access  *AccessVerifier
-	Version      string
-	Log          *slog.Logger
+	Version string
+	Log     *slog.Logger
 	// Loc is the time zone dates are shown in (default: server local).
 	Loc *time.Location
 	// Tools lists every tool name, for the command palette.
