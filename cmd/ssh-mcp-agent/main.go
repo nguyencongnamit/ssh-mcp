@@ -80,6 +80,11 @@ func run(args []string) (int, error) {
 	default:
 		return 2, errors.New("usage: ssh-mcp-agent [run|check|update|catalog|version] [-config path]")
 	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		// The Unix executor is the Linux helper (/proc, systemd, journald):
+		// on any other system every tool would fail after enrolment.
+		return exitNoRestart, fmt.Errorf("the agent runs on Linux and Windows only, not %s", runtime.GOOS)
+	}
 	cfg, raw, err := loadConfig(*path)
 	if err != nil {
 		return 1, err

@@ -303,4 +303,6 @@ A `launchd` daemon running as a dedicated `_sshmcpagent` user, outbound only, wi
 same catalog and protocol. The open questions are the read surface (TCC and the Full Disk
 Access grant it would need for anything useful under `/Users`, which an MDM profile would
 have to grant explicitly), unified logging instead of `journalctl`, and code signing and
-notarisation of the binary. No sandbox profile is planned: `sandbox-exec` is deprecated.
+notarisation of the binary. No sandbox profile is planned: `sandbox-exec` is deprecated. Until it is built,
+the agent refuses to start on anything but Linux and Windows (exit 3), rather than enrol
+and fail every task.
