@@ -51,6 +51,16 @@ sleep 8
 st=$(sudo launchctl print system/org.ssh-mcp.agent)
 echo "$st" | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   after: /'
 echo "-- agent log"; sudo tail -8 /var/log/ssh-mcp-agent.log | sed 's/^/   /'
+pid=$(echo "$st" | awk '/^\tpid = /{print $3}')
+if [ -n "$pid" ]; then
+  echo "-- running pid $pid"; ps -o pid,user,stat,etime,command -p "$pid" | sed 's/^/   /'
+  sudo sample "$pid" 1 -mayDie 2>/dev/null | grep -E "^\s+[0-9]+ .*(main|runtime|syscall|agent)" | head -15 | sed 's/^/   /'
+fi
+echo "-- launchd"; sudo log show --last 3m --style compact --predicate 'eventMessage CONTAINS "org.ssh-mcp.agent"' 2>/dev/null | tail -25 | sed 's/^/   /'
+sleep 20
+st=$(sudo launchctl print system/org.ssh-mcp.agent)
+echo "$st" | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   after 28s: /'
+echo "-- agent log"; sudo tail -8 /var/log/ssh-mcp-agent.log | sed 's/^/   /'
 expect "disabled agent exits 0 and stays down" 'echo "$st" | grep -q "state = not running" && echo "$st" | grep -q "last exit code = 0"'
 
 echo "== uninstall"
