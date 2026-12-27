@@ -62,6 +62,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with: { go-version-file: go.mod, cache: true }
+      - name: Self-update against a running binary (Windows file locking)
+        run: go test -count=1 -v -run 'TestUpdater|TestVerifyOffer' ./internal/agent/
       - name: Install IIS (for iis_overview and the IIS read grant)
         shell: powershell
         run: Install-WindowsFeature -Name Web-Server | Out-Null

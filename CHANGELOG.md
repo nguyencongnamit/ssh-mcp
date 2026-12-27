@@ -19,7 +19,7 @@ All notable changes are documented here. The format follows
   straight to the bucket through presigned, checksummed parts. Heartbeats give a baseline (console diff) and a
   silence alert. Optional evidence journal ring buffer and the `recent_activity` tool. systemd sandbox
   (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
-  releases with rollback, `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
+  releases with rollback (Linux root timer; Windows SYSTEM scheduled task), `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
   Windows catalog through Win32 calls (processes with command line and user, sockets with owner, services,
   event logs including Security through Event Log Readers, autoruns, local accounts, Defender, scheduled
   tasks from the task definitions with run history and deletions from the task history channel, WMI event

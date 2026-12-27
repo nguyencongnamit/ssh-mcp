@@ -137,7 +137,7 @@ key. Its own configuration is root-owned; it refuses to run as root.
 | **One host** (root on it) | its own agent's client certificate, so it can poll for, and answer, that host's tasks with lies; replay its EC2 identity document | other hosts' tasks (certificate bound to host ID, checked on every request); another host's evidence key; server code paths beyond the six agent endpoints | results from a compromised host are untrusted data, as on every route. **Low** for the rest of the fleet |
 | **A join token** (leaked) | enrol as that one host until it is used or expires (≤ 24 h) | any other host | single use, short TTL, hash only stored; `require_identity` on EC2 or Compute Engine. **Low–medium** without a cloud identity |
 | **The network** between host and server | nothing readable (TLS 1.3, pinned CA, client certs) | — | proxies see the server name only |
-| **The release signing key** | a binary that every host pinning it installs | — | keep offline; it is not on the server. Hosts without `RELEASE_KEY_FILE` never self-update. **High impact, offline** |
+| **The release signing key** | a binary that every host pinning it installs | — | keep offline; it is not on the server. Hosts without `RELEASE_KEY_FILE` (Windows: `-ReleaseKeyFile`) never self-update. **High impact, offline** |
 
 **Replay and staleness.** Tasks expire within 15 minutes, nonces persist across
 restarts, and the agent drops unauthentic tasks without answering, so a hostile

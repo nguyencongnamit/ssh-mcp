@@ -2,7 +2,8 @@
 .SYNOPSIS
 Removes the ssh-mcp check-in agent: service, binary, configuration, state,
 firewall rule, Event Log Readers membership, read grants (task files, IIS
-configuration, WMI subscriptions). Revoke the agent on the server too. NEEDS MANUAL TEST.
+configuration, WMI subscriptions), self-update task. Revoke the agent on the
+server too. Tested in CI on Windows Server 2022 and 2025.
 #>
 # WMI subscriptions (autoruns): one Enable Account (read) entry for the
 # service SID on root\subscription. Authenticated Users already have it, but
@@ -40,7 +41,10 @@ foreach ($d in 'System32\Tasks', 'System32\inetsrv\config') {
 }
 $ErrorActionPreference = $eap
 Get-NetFirewallRule -DisplayName 'ssh-mcp-agent: no inbound' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:ProgramFiles 'ssh-mcp\ssh-mcp-agent.exe')
-foreach ($f in 'agent.json', 'agent-ca.pem', 'ssh-mcp-ca.pub', 'windows-policy.json', 'agent.disabled') { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path 'C:\ProgramData\ssh-mcp' $f) }
+Get-ScheduledTask -TaskName 'ssh-mcp-agent-update' -TaskPath '\ssh-mcp\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
+foreach ($f in Get-ChildItem -Force -ErrorAction SilentlyContinue (Join-Path $env:ProgramFiles 'ssh-mcp') | Where-Object { $_.Name -like 'ssh-mcp-agent.exe*' -or $_.Name -like '.ssh-mcp-agent-new-*' }) {
+  Remove-Item -Force -ErrorAction SilentlyContinue $f.FullName
+}
+foreach ($f in 'agent.json', 'agent-ca.pem', 'ssh-mcp-ca.pub', 'agent-release.pub', 'windows-policy.json', 'agent.disabled') { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path 'C:\ProgramData\ssh-mcp' $f) }
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue 'C:\ProgramData\ssh-mcp-agent'
 Write-Host 'ssh-mcp-agent removed.'

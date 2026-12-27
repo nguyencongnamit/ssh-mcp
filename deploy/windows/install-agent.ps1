@@ -41,7 +41,17 @@ earlier install made).
 incident mode grants it (the host's floor wins: without the switch the
 agent refuses). Off by default, as on Linux.
 
-Tested on Windows 11 (ARM64); NEEDS MANUAL TEST on Windows Server.
+-ReleaseKeyFile turns on self-update from releases signed offline with that
+Ed25519 key (ssh-mcp agent-release). The agent's account only parks a verified
+offer in its state directory; a scheduled task running as SYSTEM
+(\ssh-mcp\ssh-mcp-agent-update, hourly) checks it again, refuses downgrades,
+checks the SHA-256, keeps the running binary as ssh-mcp-agent.exe.prev,
+restarts the service, and rolls back unless the new version sends a
+heartbeat within two minutes. Without the switch there is no self-update
+(and a task an earlier install made is removed).
+
+Tested on Windows 11 (ARM64), and in CI on Windows Server 2022 and 2025
+(testbed/windows/service-check.ps1).
 
 .EXAMPLE
 .\install-agent.ps1 -AgentExe .\ssh-mcp-agent.exe -AgentSha256 <hex> `
@@ -63,7 +73,8 @@ param(
   [switch] $NoTaskRead,
   [switch] $NoIISConfig,
   [switch] $NoWMIRead,
-  [switch] $IncidentMode
+  [switch] $IncidentMode,
+  [string] $ReleaseKeyFile = ''
 )
 $ErrorActionPreference = 'Stop'
 $name = 'ssh-mcp-agent'
@@ -171,11 +182,14 @@ New-Item -ItemType Directory -Force -Path $conf | Out-Null
 Set-Acl-Exact $conf @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', "${account}:(OI)(CI)RX")
 Copy-Item -LiteralPath $ServerCaFile -Destination (Join-Path $conf 'agent-ca.pem') -Force
 Copy-Item -LiteralPath $SshCaFile -Destination (Join-Path $conf 'ssh-mcp-ca.pub') -Force
+$releasePub = Join-Path $conf 'agent-release.pub'
+if ($ReleaseKeyFile) { Copy-Item -LiteralPath $ReleaseKeyFile -Destination $releasePub -Force } else { Remove-Item -Force -ErrorAction SilentlyContinue $releasePub }
 $cfg = [ordered]@{
   server = $ServerUrl; server_ca = (Join-Path $conf 'agent-ca.pem'); host = $HostId; state_dir = $state
   identity = $Identity; incident_mode = [bool]$IncidentMode; memory_capture = $false; journal = @{ enabled = $false }
 }
 if ($Proxy) { $cfg.proxy = $Proxy }
+if ($ReleaseKeyFile) { $cfg.release_key = $releasePub }
 $cfg | ConvertTo-Json | Set-Content -Encoding ascii -LiteralPath (Join-Path $conf 'agent.json')
 
 Write-Host '==> state directory (the service only)'
@@ -191,6 +205,18 @@ Invoke-Icacls $state @('/remove:g', '*S-1-5-32-544')
 Write-Host '==> firewall: no inbound for the agent binary'
 Get-NetFirewallRule -DisplayName 'ssh-mcp-agent: no inbound' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'ssh-mcp-agent: no inbound' -Direction Inbound -Program $bin -Action Block | Out-Null
+
+Write-Host '==> self-update (SYSTEM scheduled task, signed releases only)'
+$taskName = 'ssh-mcp-agent-update'; $taskPath = '\ssh-mcp\'
+Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
+if ($ReleaseKeyFile) {
+  $action = New-ScheduledTaskAction -Execute $bin -Argument "update -config `"$conf\agent.json`""
+  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) -RepetitionInterval (New-TimeSpan -Hours 1) -RandomDelay (New-TimeSpan -Minutes 10)
+  $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+  $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew -StartWhenAvailable
+  Register-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
+    -Description 'Applies a signed ssh-mcp-agent release the agent parked; rolls back unless it checks in.' | Out-Null
+}
 
 & $bin check -config "$conf\agent.json"
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $conf 'agent.disabled')

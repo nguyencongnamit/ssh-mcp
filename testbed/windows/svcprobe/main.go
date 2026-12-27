@@ -61,7 +61,17 @@ func gen(dir string) error {
 	}
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	sp, _ := ssh.NewPublicKey(pub)
-	return os.WriteFile(filepath.Join(dir, "ssh-mcp-ca.pub"), ssh.MarshalAuthorizedKey(sp), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "ssh-mcp-ca.pub"), ssh.MarshalAuthorizedKey(sp), 0o644); err != nil {
+		return err
+	}
+	// A throwaway release key, so the installer registers the SYSTEM
+	// self-update task.
+	rel, _, _ := ed25519.GenerateKey(rand.Reader)
+	pk, err := x509.MarshalPKIXPublicKey(rel)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "release.pub"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pk}), 0o644)
 }
 
 type checker struct {

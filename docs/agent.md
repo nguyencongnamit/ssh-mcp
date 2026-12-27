@@ -176,8 +176,18 @@ SHA-256 and platform. The server only relays an offer from `agents.updates`; it 
 sign one. The agent checks the signature and parks the offer; the root timer
 `ssh-mcp-agent-update` checks it again, refuses a downgrade or a different platform,
 downloads over HTTPS, checks the SHA-256, keeps the running binary as `.prev`, restarts,
-and **rolls back** unless the new version sends a heartbeat within two minutes. Windows:
-not yet; reinstall with `install-agent.ps1`.
+and **rolls back** unless the new version sends a heartbeat within two minutes.
+
+Windows (`install-agent.ps1 -ReleaseKeyFile`): the same, with a scheduled task
+`\ssh-mcp\ssh-mcp-agent-update` running as SYSTEM every hour in place of the root timer.
+The agent's own account still cannot write its binary (`C:\Program Files\ssh-mcp`);
+it only parks the offer in its state directory, which the updater reads as untrusted
+and checks again. Windows refuses to overwrite a running image, so the updater
+renames the installed binary to `ssh-mcp-agent.exe.prev` (allowed while it runs),
+moves the new one in, restarts the service, and on rollback stops the service before
+putting `.prev` back. The kill switch (`agent.disabled`) also stops updates. CI runs
+the updater against a running binary on Windows Server 2022 and 2025, and the SYSTEM
+task itself with nothing parked.
 
 ## Offline hosts
 
@@ -209,7 +219,9 @@ the host on the server.
 The Windows service runs the whole Windows catalog through Win32 and COM calls only: no
 PowerShell, no child process, and WMI only for three fixed queries of its subscription
 classes. Tested on Windows 11 ARM64 under the real service
-account; **Windows Server still needs a manual run.**
+account, and in CI on Windows Server 2022 and 2025 (`testbed/windows/service-check.ps1`):
+the real installer, every tool and `incident_snapshot` under `NT SERVICE\ssh-mcp-agent`,
+then the uninstaller, checking every grant is gone.
 
 | Tool | Win32 source | What the service account cannot read |
 |---|---|---|

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/signal"
 	"runtime"
 	"slices"
@@ -156,14 +155,12 @@ func loadConfig(path string) (*agent.Config, []byte, error) {
 	return cfg, b, nil
 }
 
-// update applies a parked, signed update offer (root, from the
-// ssh-mcp-agent-update timer).
+// update applies a parked, signed update offer (root from the
+// ssh-mcp-agent-update timer; SYSTEM from the ssh-mcp-agent-update
+// scheduled task on Windows).
 func update(path string) (int, error) {
-	if runtime.GOOS == "windows" {
-		return 1, errors.New("self-update is not on the Windows agent yet: install new releases with install-agent.ps1")
-	}
-	if os.Geteuid() != 0 {
-		return 1, errors.New("update runs as root (ssh-mcp-agent-update.service)")
+	if err := updaterPrivileges(); err != nil {
+		return 1, err
 	}
 	cfg, _, err := loadConfig(path)
 	if err != nil {
@@ -171,6 +168,10 @@ func update(path string) (int, error) {
 	}
 	if cfg.ReleaseKey == "" {
 		fmt.Println("self-update is off (no release_key in the agent configuration)")
+		return 0, nil
+	}
+	if _, err := os.Lstat(cfg.DisableFile); err == nil {
+		fmt.Println("the agent is disabled (" + cfg.DisableFile + "): no update")
 		return 0, nil
 	}
 	key, err := agent.LoadReleaseKey(cfg.ReleaseKey)
@@ -182,10 +183,7 @@ func update(path string) (int, error) {
 		return 1, err
 	}
 	u := &agent.Updater{Cfg: cfg, BinPath: bin, Current: version, Key: key, Wait: 2 * time.Minute,
-		Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) },
-		Restart: func(ctx context.Context) error {
-			return exec.CommandContext(ctx, "systemctl", "restart", "ssh-mcp-agent.service").Run()
-		}}
+		Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) }, Restart: restartAgent, Stop: stopAgent}
 	err = u.Run(context.Background())
 	if errors.Is(err, agent.ErrNoOffer) {
 		return 0, nil

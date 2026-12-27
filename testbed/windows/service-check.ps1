@@ -31,7 +31,7 @@ Write-Host '== install'
 $sha = (Get-FileHash -Algorithm SHA256 "$Work\ssh-mcp-agent.exe").Hash
 try {
   & .\deploy\windows\install-agent.ps1 -AgentExe "$Work\ssh-mcp-agent.exe" -AgentSha256 $sha -ServerUrl 'https://127.0.0.1:9' `
-    -ServerCaFile "$Work\agent-ca.pem" -SshCaFile "$Work\ssh-mcp-ca.pub" -HostId 'i-0c1c1c1c1c1c1c1c1' -Identity none -IncidentMode
+    -ServerCaFile "$Work\agent-ca.pem" -SshCaFile "$Work\ssh-mcp-ca.pub" -HostId 'i-0c1c1c1c1c1c1c1c1' -Identity none -IncidentMode -ReleaseKeyFile "$Work\release.pub"
 } catch {
   # No server answers here: only the final Start-Service may fail.
   if ("$_" -notmatch 'service') { throw }
@@ -46,6 +46,16 @@ Expect 'task definitions grant' (Test-Grant (Join-Path $env:windir 'System32\Tas
 Expect 'IIS configuration grant' (Test-Grant $iis)
 Expect 'WMI subscription grant' ((Get-WmiSddl).Contains("(A;;CC;;;$sid)"))
 Expect 'incident_mode in the config' ((Get-Content -Raw 'C:\ProgramData\ssh-mcp\agent.json' | ConvertFrom-Json).incident_mode -eq $true)
+$task = Get-ScheduledTask -TaskName 'ssh-mcp-agent-update' -TaskPath '\ssh-mcp\' -ErrorAction SilentlyContinue
+Expect 'self-update task registered as SYSTEM' ($task -and $task.Principal.UserId -match 'SYSTEM|S-1-5-18')
+Expect 'release_key in the config' ((Get-Content -Raw 'C:\ProgramData\ssh-mcp\agent.json' | ConvertFrom-Json).release_key -like '*agent-release.pub')
+# The updater as SYSTEM, with nothing parked: loads the key and exits 0.
+Start-ScheduledTask -TaskName 'ssh-mcp-agent-update' -TaskPath '\ssh-mcp\'
+$deadline = (Get-Date).AddMinutes(2)
+do { Start-Sleep 2; $ti = Get-ScheduledTaskInfo -TaskName 'ssh-mcp-agent-update' -TaskPath '\ssh-mcp\' } while (($ti.LastTaskResult -eq 267009 -or $ti.LastTaskResult -eq 267011) -and (Get-Date) -lt $deadline)
+Expect "self-update task runs as SYSTEM and exits 0 ($($ti.LastTaskResult))" ($ti.LastTaskResult -eq 0)
+# The agent's own account cannot run the updater's job: it cannot write its binary.
+Expect 'agent account cannot write the binary folder' (-not ((& icacls.exe (Join-Path $env:ProgramFiles 'ssh-mcp')) -match ([regex]::Escape($account) + ':.*\((F|M|W)')))
 # Installing twice keeps one WMI entry.
 $n = ([regex]::Matches((Get-WmiSddl), [regex]::Escape($sid))).Count
 Expect "one WMI entry for the service SID ($n)" ($n -eq 1)
@@ -79,6 +89,7 @@ Expect 'Event Log Readers membership removed' (-not (Get-LocalGroupMember -SID '
 Expect 'task definitions grant removed' (-not (Test-Grant (Join-Path $env:windir 'System32\Tasks')))
 Expect 'IIS configuration grant removed' (-not (Test-Grant $iis))
 Expect 'WMI subscription grant removed' (-not (Get-WmiSddl).Contains($sid))
+Expect 'self-update task removed' (-not (Get-ScheduledTask -TaskName 'ssh-mcp-agent-update' -TaskPath '\ssh-mcp\' -ErrorAction SilentlyContinue))
 Expect 'firewall rule removed' (-not (Get-NetFirewallRule -DisplayName 'ssh-mcp-agent: no inbound' -ErrorAction SilentlyContinue))
 
 if ($failures.Count -gt 0) { throw "$($failures.Count) check(s) failed: $($failures -join '; ')" }

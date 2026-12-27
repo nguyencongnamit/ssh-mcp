@@ -28,7 +28,8 @@ import (
 // the server never holds; the server only relays the signed offer in
 // heartbeat replies. The agent (unprivileged) checks the signature and
 // parks the offer in its state directory. A root updater (a systemd timer,
-// `ssh-mcp-agent update`) checks it again against the pinned public key,
+// or on Windows a SYSTEM scheduled task, running `ssh-mcp-agent update`)
+// checks it again against the pinned public key,
 // refuses downgrades, downloads, checks the SHA-256, keeps the running
 // binary as .prev, restarts, and rolls back unless the new version reports
 // a successful heartbeat in time. A compromised server can withhold
@@ -167,8 +168,10 @@ type Updater struct {
 	// Restart restarts the agent service; Healthy waits for a heartbeat
 	// from version after since.
 	Restart func(ctx context.Context) error
-	Wait    time.Duration
-	Log     func(format string, a ...any)
+	// Stop, when set, stops the agent service before a rollback.
+	Stop func(ctx context.Context) error
+	Wait time.Duration
+	Log  func(format string, a ...any)
 }
 
 // ErrNoOffer means there is nothing to do.
@@ -219,11 +222,8 @@ func (u *Updater) Run(ctx context.Context) error {
 		return err
 	}
 	prev := u.BinPath + ".prev"
-	if err := copyFile(u.BinPath, prev); err != nil {
+	if err := swapIn(tmp.Name(), u.BinPath, prev); err != nil {
 		return fmt.Errorf("update: keep the running binary: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), u.BinPath); err != nil {
-		return err
 	}
 	started := time.Now()
 	u.Log("installed %s (was %s); restarting", o.Version, u.Current)
@@ -232,7 +232,11 @@ func (u *Updater) Run(ctx context.Context) error {
 		u.Log("update to %s healthy", o.Version)
 		return nil
 	}
-	// Roll back.
+	// Roll back. Where a running binary cannot be replaced (Windows), the
+	// service is stopped first.
+	if u.Stop != nil {
+		_ = u.Stop(ctx)
+	}
 	if err := os.Rename(prev, u.BinPath); err != nil {
 		return fmt.Errorf("update failed and rollback failed: %w", err)
 	}
@@ -300,8 +304,12 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.HasPrefix(b, []byte{0x7f, 'E', 'L', 'F'}) && !bytes.HasPrefix(b, []byte("MZ")) {
+	if !isExecutable(b) {
 		return errors.New("the installed binary is not an executable")
 	}
 	return os.WriteFile(dst, b, 0o755)
+}
+
+func isExecutable(b []byte) bool {
+	return bytes.HasPrefix(b, []byte{0x7f, 'E', 'L', 'F'}) || bytes.HasPrefix(b, []byte("MZ"))
 }
