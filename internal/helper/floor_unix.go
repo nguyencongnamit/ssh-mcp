@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/pathpolicy"
@@ -41,9 +42,13 @@ var ownerCheckOff bool
 // does not exist, otherwise the root-owned file, with the built-in deny
 // list always added.
 func LoadFloor(path string) (pathpolicy.Policy, error) {
+	def := pathpolicy.Default()
+	if runtime.GOOS == "darwin" {
+		def = pathpolicy.DefaultDarwin()
+	}
 	b, err := RootOwnedFile(path, 1<<20)
 	if errors.Is(err, os.ErrNotExist) {
-		return pathpolicy.Default(), nil
+		return def, nil
 	}
 	if err != nil {
 		return pathpolicy.Policy{}, err
@@ -52,7 +57,7 @@ func LoadFloor(path string) (pathpolicy.Policy, error) {
 	if err := protocol.DecodeStrict(b, &p); err != nil {
 		return pathpolicy.Policy{}, err
 	}
-	p.Deny = append(p.Deny, pathpolicy.Default().Deny...)
+	p.Deny = append(p.Deny, def.Deny...)
 	if len(p.Allow) == 0 {
 		return pathpolicy.Policy{}, errors.New("allow list is empty")
 	}

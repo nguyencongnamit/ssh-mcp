@@ -65,6 +65,9 @@ func (s *Server) incidentSnapshot(ctx context.Context, req *mcp.CallToolRequest,
 	if refused != nil {
 		return refused, nil, nil
 	}
+	if cc.host.IsMacOS() {
+		return s.refuse(ctx, cc, macOnly(tool)), nil, nil
+	}
 	norm, verr := protocol.Normalize(tool, raw)
 	if verr != nil {
 		return s.refuse(ctx, cc, verr.Error()), nil, nil
@@ -130,6 +133,9 @@ func (s *Server) memoryCapture(ctx context.Context, req *mcp.CallToolRequest, in
 	cc, refused := s.begin(ctx, req, tool, in.hostKey(), in)
 	if refused != nil {
 		return refused, nil, nil
+	}
+	if cc.host.IsMacOS() {
+		return s.refuse(ctx, cc, macOnly(tool)), nil, nil
 	}
 	if cc.host.IsWindows() {
 		return s.refuse(ctx, cc, "memory_capture is Linux-only; capture Windows memory with your EDR or a forensic image of the instance"), nil, nil

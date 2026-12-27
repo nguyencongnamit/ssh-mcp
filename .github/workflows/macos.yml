@@ -1,0 +1,34 @@
+name: macOS agent
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    # feat/** too, so a pull request stacked on a feature branch gets CI.
+    branches: [main, 'feat/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-agent:
+    name: macOS agent on ${{ matrix.os }} (installer, every tool as its user, kill switch, uninstaller)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Unit tests on macOS (helper, agent, server, routing, update)
+        run: go test -count=1 ./internal/helper/ ./internal/agent/ ./internal/pathpolicy/ ./internal/route/ ./internal/inventory/ ./internal/server/ ./cmd/...
+      - name: Install, run every tool as _sshmcpagent, kill switch, uninstall
+        run: ./testbed/macos/service-check.sh "$RUNNER_TEMP/mac"

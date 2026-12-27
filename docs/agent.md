@@ -297,12 +297,40 @@ again after installing IIS later.
 An agent that receives an authentic task for a tool it does not have (an older version)
 answers with a refusal naming the tool instead of letting the call time out.
 
-## macOS (design note, not built)
+## macOS
 
-A `launchd` daemon running as a dedicated `_sshmcpagent` user, outbound only, with the
-same catalog and protocol. The open questions are the read surface (TCC and the Full Disk
-Access grant it would need for anything useful under `/Users`, which an MDM profile would
-have to grant explicitly), unified logging instead of `journalctl`, and code signing and
-notarisation of the binary. No sandbox profile is planned: `sandbox-exec` is deprecated. Until it is built,
-the agent refuses to start on anything but Linux and Windows (exit 3), rather than enrol
-and fail every task.
+`deploy/macos/install-agent.sh` (run as root, for example from your MDM) installs a
+`launchd` daemon, `org.ssh-mcp.agent`, running as a dedicated hidden user `_sshmcpagent`
+(no shell, no home, no password, not an admin), outbound only. The inventory host gets
+`os: macos` and `transport: agent`: a Mac is never reached over SSH.
+
+| Tool | Reads | What the agent's user cannot read |
+|---|---|---|
+| `host_overview` | `sw_vers`, `uname`, `uptime`, `sysctl hw.memsize vm.swapusage`, `vm_stat`, `df -h`, `sysctl hw.ncpu` | — |
+| `ps` | `ps -axo …` sorted by CPU (`ps` is setuid on macOS: every process with its command line) | — |
+| `listening_ports` | `netstat -anv` for TCP in LISTEN and unbound UDP, with the owning process and PID for every socket | — |
+| `read_file`, `tail_file`, `list_dir` | the helper's own file code (symlinks resolved and re-checked, no-follow open, size caps) | files not readable by a standard user; anything under user homes behind TCC (Full Disk Access is not granted) |
+
+Every other tool is refused on the server and again on the host. The commands are fixed,
+root-owned, from the trusted directories, with an empty environment, as on Linux. The
+floor (`pathpolicy.DefaultDarwin`) allows `/var/log`, `/etc`, `/Library/Logs` and the
+launchd job folders (`/Library/LaunchDaemons`, `/Library/LaunchAgents` and their
+`/System` versions), and denies `master.passwd`, keychains and the usual secrets. macOS
+resolves `/etc` and `/var` to `/private/etc` and `/private/var`; the floor, the
+certificate's paths and the path are all compared in the `/etc` form. The server's own
+path policy must allow the Library folders for them to be read.
+
+launchd cannot exempt one exit code from a restart, so on macOS "stopped, disabled or
+revoked" exits 0 and the job restarts only on a failure (`KeepAlive` `SuccessfulExit`
+false). With `RELEASE_KEY_FILE` the installer adds a root job,
+`org.ssh-mcp.agent-update`, every hour (the Linux updater; restart through
+`launchctl kickstart`). `deploy/macos/uninstall-agent.sh` removes the jobs, files and the
+user. CI runs the installer, every tool as `_sshmcpagent`, the kill switch and the
+uninstaller on GitHub's macOS 14 and 15 runners (`testbed/macos/service-check.sh`).
+
+**Not built on macOS:** the runtime evidence tools (`net_connections`, `proc_detail`,
+`persistence`, `incident_snapshot`, `memory_capture`: there is no root helper on macOS),
+the unified log (`log show` needs an admin), launchd job listing beyond `list_dir` and
+`read_file` of the job folders, code signing and notarisation of the binary, and a
+sandbox profile (`sandbox-exec` is deprecated). The agent refuses to start on any system
+other than Linux, Windows and macOS.

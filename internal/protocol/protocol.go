@@ -116,6 +116,10 @@ var WindowsAgentTools = []string{ToolHostOverview, ToolPS, ToolListDir, ToolRead
 	ToolListeningPorts, ToolEventLog, ToolServices, ToolAutoruns, ToolLocalAccounts, ToolDefenderStatus,
 	ToolScheduledTasks, ToolIISOverview, ToolIncidentSnapshot}
 
+// MacAgentTools are the tools the macOS check-in agent runs (the helper's
+// own code with the macOS commands; no root helper on macOS).
+var MacAgentTools = []string{ToolHostOverview, ToolPS, ToolListeningPorts, ToolReadFile, ToolTailFile, ToolListDir}
+
 // WindowsAgentPathTools take the Linux argument shapes on the Windows
 // agent; the other WindowsAgentTools take the SSM document parameters
 // (winssm.Call.Params), checked again on the host against the same

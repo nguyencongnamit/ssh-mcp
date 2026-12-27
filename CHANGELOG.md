@@ -11,7 +11,9 @@ All notable changes are documented here. The format follows
 - **Check-in agent** (`ssh-mcp-agent`, opt-in per host): a second route to a machine with the same tools,
   guards and answers. Outbound HTTPS only (mTLS, long-poll, proxy support), no listening socket. One-time join
   tokens, 24 h client certificates renewed automatically, optional EC2 instance identity binding, revocation
-  and a server kill switch that act within seconds, a local disable file. Optional Compute Engine instance identity binding too (Google-signed token for the server's
+  and a server kill switch that act within seconds, a local disable file. macOS agent (launchd, hidden `_sshmcpagent` user, `deploy/macos`): `host_overview`, `ps`,
+  `listening_ports` and the file tools with the macOS commands; inventory `os: macos` is agent-only.
+  Optional Compute Engine instance identity binding too (Google-signed token for the server's
   URL, project allowlist). Tasks are signed by a separate,
   KMS-capable task key (host, tool, argument hash, nonce, expiry); unsigned, forged, replayed, expired and
   wrong-host tasks are dropped. A fixed compiled-in catalog, validated by the agent; the host's root-owned
@@ -19,7 +21,7 @@ All notable changes are documented here. The format follows
   straight to the bucket through presigned, checksummed parts. Heartbeats give a baseline (console diff) and a
   silence alert. Optional evidence journal ring buffer and the `recent_activity` tool. systemd sandbox
   (no capabilities, `SocketBindDeny=any`, syscall filter, resource caps), self-update from offline-signed
-  releases with rollback (Linux root timer; Windows SYSTEM scheduled task), `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
+  releases with rollback (Linux root timer; Windows SYSTEM scheduled task; macOS root launchd job), `install-agent.sh` / `uninstall-agent.sh`. Windows service that runs most of the
   Windows catalog through Win32 calls (processes with command line and user, sockets with owner, services,
   event logs including Security through Event Log Readers, autoruns, local accounts, Defender, scheduled
   tasks from the task definitions with run history and deletions from the task history channel, WMI event

@@ -27,8 +27,11 @@ import (
 var version = "dev"
 
 // exitNoRestart tells the service manager not to restart the agent: it
-// was stopped, disabled or revoked on purpose (RestartPreventExitStatus).
-const exitNoRestart = 3
+// was stopped, disabled or revoked on purpose (systemd
+// RestartPreventExitStatus=3, the Windows recovery actions). launchd cannot
+// exempt one exit code, so on macOS it is 0 and the job restarts only on a
+// failure (KeepAlive SuccessfulExit=false).
+var exitNoRestart = 3
 
 func main() {
 	agent.Version = version
@@ -80,10 +83,10 @@ func run(args []string) (int, error) {
 	default:
 		return 2, errors.New("usage: ssh-mcp-agent [run|check|update|catalog|version] [-config path]")
 	}
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		// The Unix executor is the Linux helper (/proc, systemd, journald):
-		// on any other system every tool would fail after enrolment.
-		return exitNoRestart, fmt.Errorf("the agent runs on Linux and Windows only, not %s", runtime.GOOS)
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		// The Unix executor is the helper with Linux or macOS commands: on
+		// any other system every tool would fail after enrolment.
+		return exitNoRestart, fmt.Errorf("the agent runs on Linux, Windows and macOS only, not %s", runtime.GOOS)
 	}
 	cfg, raw, err := loadConfig(*path)
 	if err != nil {

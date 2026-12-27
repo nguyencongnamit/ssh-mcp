@@ -565,6 +565,9 @@ func liveTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 		if refused != nil {
 			return refused, nil, nil
 		}
+		if cc.host.IsMacOS() && !slices.Contains(protocol.MacAgentTools, tool) {
+			return s.refuse(ctx, cc, macOnly(tool)), nil, nil
+		}
 		if cc.host.IsWindows() {
 			if hint, ok := linuxRootHint[tool]; ok {
 				return s.refuse(ctx, cc, tool+" is Linux-only; on Windows "+hint), nil, nil
@@ -586,6 +589,11 @@ func liveTool[A hostOf](s *Server, tool string) mcp.ToolHandlerFor[A, any] {
 		}
 		return s.finish(ctx, cc, out, status, err), nil, nil
 	}
+}
+
+// macOnly is the refusal for a tool the macOS agent does not run.
+func macOnly(tool string) string {
+	return tool + " is not on the macOS agent (it runs " + strings.Join(protocol.MacAgentTools, ", ") + ")"
 }
 
 // winTool handles the Windows-only tools.

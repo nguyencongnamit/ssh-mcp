@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/agentproto"
@@ -59,6 +61,8 @@ func init() { isRefusalAny = isRefusal }
 // returns a helper set up for it.
 func (e *HelperExecutor) prepare(t *agentproto.Task) (*helper.Helper, []byte, error) {
 	switch {
+	case runtime.GOOS == "darwin" && !slices.Contains(protocol.MacAgentTools, t.Tool):
+		return nil, nil, refused("%s is not on the macOS agent (it runs %s)", t.Tool, strings.Join(protocol.MacAgentTools, ", "))
 	case protocol.IsIncidentTool(t.Tool) && !e.Cfg.IncidentMode:
 		return nil, nil, refused("incident mode is not allowed on this host (local agent policy)")
 	case t.Tool == protocol.ToolMemoryCapture && !e.Cfg.MemoryCapture:

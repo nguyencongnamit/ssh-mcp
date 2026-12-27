@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -146,7 +147,11 @@ func TestExecutorRootToolWithoutRootHelper(t *testing.T) {
 	b := newExecBed(t)
 	b.e.Cfg.IncidentMode = true
 	_, err := b.e.RunText(context.Background(), b.task(t, b.ca, "net_connections", `{}`, []string{"/"}))
-	if err == nil || !strings.Contains(err.Error(), "root") {
+	want := "root"
+	if runtime.GOOS == "darwin" {
+		want = "not on the macOS agent"
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("root tool with no root helper: %v", err)
 	}
 }

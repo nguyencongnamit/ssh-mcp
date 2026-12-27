@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +179,28 @@ func TestChooseToolWindows(t *testing.T) {
 	r.Config = Config{Rules: []Rule{{Host: "win-ssm", Routes: []string{SSMDoc}}}}
 	if use, err := r.WindowsAgentRoute(ctx, winSSM, protocol.ToolPS); use || err != nil {
 		t.Errorf("pinned ssm_doc: %v %v", use, err)
+	}
+}
+
+// A macOS host is reached only through its agent, for the macOS tools.
+func TestChooseToolMacOS(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	enrol(t, st, "mac-1", true)
+	hub := &agenthub.Hub{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	r := &Router{Hub: hub}
+	ctx := context.Background()
+	mac := inventory.Host{ID: "mac-1", Transport: TransportAgent, OS: inventory.OSMacOS}
+	if c := r.ChooseTool(ctx, mac, protocol.ToolPS); c.Route != Agent {
+		t.Errorf("ps: %+v", c)
+	}
+	if c := r.ChooseTool(ctx, mac, protocol.ToolJournal); c.Route != None || !strings.Contains(c.Reason, "not on the macOS agent") {
+		t.Errorf("journal: %+v", c)
+	}
+	if r.HasSSH(mac) || slices.Contains(r.Choose(ctx, mac).Available, SSH) {
+		t.Error("a macOS host has no SSH route")
 	}
 }

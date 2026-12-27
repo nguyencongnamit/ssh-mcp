@@ -63,6 +63,12 @@ on-premises) has only the agent. The SSM route runs as SYSTEM and so reads what 
 agent's account cannot (other users' hives, Defender exclusions, other accounts' command
 lines); where a host has both, pin the route for the host with that in mind.
 
+## macOS
+
+Agent route only (`os: macos`, `transport: agent`), as the hidden user `_sshmcpagent`:
+`host_overview`, `ps`, `listening_ports` (with the owning process), `read_file`,
+`tail_file`, `list_dir`. Every other tool is refused. See [agent.md](agent.md#macos).
+
 ## Forensic hosts
 
 Mounted evidence volumes (`deploy/forensics/`) are read over **ssh** with the forensic

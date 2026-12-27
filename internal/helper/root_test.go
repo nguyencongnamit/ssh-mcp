@@ -55,6 +55,7 @@ func fakeRoot(t *testing.T, st protocol.RootStatus, body []byte) (string, chan p
 func TestRootToolsGoToTheRootHelper(t *testing.T) {
 	sock, got := fakeRoot(t, protocol.RootStatus{OK: true}, []byte("PROTO STATE\n"))
 	h := New(pathpolicy.Default())
+	h.Darwin = false // the Linux helper, on any build host
 	h.RootSocket = sock
 	h.AuthInfo = []byte("publickey ssh-ed25519-cert-v01@openssh.com AAAA\n")
 	var out bytes.Buffer
@@ -82,6 +83,7 @@ func TestRootToolsGoToTheRootHelper(t *testing.T) {
 func TestRootRefusalIsARefusal(t *testing.T) {
 	sock, _ := fakeRoot(t, protocol.RootStatus{Refused: true, Error: "incident mode is off"}, nil)
 	h := New(pathpolicy.Default())
+	h.Darwin = false // the Linux helper, on any build host
 	h.RootSocket = sock
 	err := h.Run(context.Background(), `{"tool":"net_connections"}`, &bytes.Buffer{})
 	if !errors.Is(err, protocol.ErrInvalid) || !strings.Contains(err.Error(), "incident mode is off") {
@@ -91,6 +93,7 @@ func TestRootRefusalIsARefusal(t *testing.T) {
 
 func TestRootHelperAbsent(t *testing.T) {
 	h := New(pathpolicy.Default())
+	h.Darwin = false // the Linux helper, on any build host
 	h.RootSocket = filepath.Join(t.TempDir(), "none.sock")
 	err := h.Run(context.Background(), `{"tool":"net_connections"}`, &bytes.Buffer{})
 	if !errors.Is(err, protocol.ErrInvalid) || !strings.Contains(err.Error(), "not enabled") {
@@ -102,6 +105,7 @@ func TestRootTextCappedStreamsNot(t *testing.T) {
 	big := bytes.Repeat([]byte("x"), protocol.MaxFileBytes+5000)
 	sock, _ := fakeRoot(t, protocol.RootStatus{OK: true}, big)
 	h := New(pathpolicy.Default())
+	h.Darwin = false // the Linux helper, on any build host
 	h.RootSocket = sock
 	var out bytes.Buffer
 	_ = h.Run(context.Background(), `{"tool":"persistence"}`, &out)

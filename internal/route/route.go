@@ -167,10 +167,11 @@ func (r *Router) ChooseTool(ctx context.Context, h inventory.Host, tool string) 
 		if c.Agent.Enrolled && !c.Agent.Revoked {
 			c.Available = append(c.Available, Agent)
 			winOK := tool == "" || slices.Contains(protocol.WindowsAgentTools, tool)
-			usable[Agent] = c.Agent.Online && (!h.IsWindows() || winOK)
+			macOK := tool == "" || slices.Contains(protocol.MacAgentTools, tool)
+			usable[Agent] = c.Agent.Online && (!h.IsWindows() || winOK) && (!h.IsMacOS() || macOK)
 		}
 	}
-	if !h.IsWindows() && h.Transport != TransportAgent {
+	if r.HasSSH(h) {
 		c.Available = append(c.Available, SSH)
 		usable[SSH] = r.SSH != nil
 	}
@@ -191,6 +192,8 @@ func (r *Router) ChooseTool(ctx context.Context, h inventory.Host, tool string) 
 		case h.IsWindows() && c.Agent.Online && tool != "" && !slices.Contains(protocol.WindowsAgentTools, tool):
 			c.Reason = fmt.Sprintf("%s is not on the Windows agent (it runs %s); the SSM document route is not available for this host",
 				tool, strings.Join(protocol.WindowsAgentTools, ", "))
+		case h.IsMacOS() && c.Agent.Online && tool != "" && !slices.Contains(protocol.MacAgentTools, tool):
+			c.Reason = fmt.Sprintf("%s is not on the macOS agent (it runs %s)", tool, strings.Join(protocol.MacAgentTools, ", "))
 		case slices.Contains(order, Agent) && c.Agent.Enrolled && !c.Agent.Revoked:
 			c.Reason = offline(c.Agent)
 		case len(c.Available) == 0:
@@ -297,7 +300,7 @@ func (r *Router) UsesAgent(ctx context.Context, h inventory.Host) bool {
 // HasSSH reports whether h can be reached over SSH (sandbox mirrors need
 // SFTP).
 func (r *Router) HasSSH(h inventory.Host) bool {
-	return !h.IsWindows() && h.Transport != TransportAgent
+	return !h.IsWindows() && !h.IsMacOS() && h.Transport != TransportAgent
 }
 
 // Evidence runs an evidence tool over the agent route: the host uploads
