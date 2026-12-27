@@ -21,7 +21,9 @@ const pw = "correct horse battery"
 
 func init() { bcryptCost = 4 }
 
-func setup(t *testing.T) (*httptest.Server, *store.Store) {
+func setup(t *testing.T) (*httptest.Server, *store.Store) { return setupWith(t, nil) }
+
+func setupWith(t *testing.T, opt func(*Console)) (*httptest.Server, *store.Store) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
@@ -53,6 +55,9 @@ func setup(t *testing.T) (*httptest.Server, *store.Store) {
 	c := &Console{
 		Store: st, Policy: pol, Version: "test", User: "admin", PasswordHash: hash,
 		Inventory: &inventory.Static{List: []inventory.Host{{ID: "web-1", Name: "web-1", Transport: "direct", Tags: map[string]string{"env": "staging"}}}},
+	}
+	if opt != nil {
+		opt(c)
 	}
 	h, err := c.Handler()
 	if err != nil {

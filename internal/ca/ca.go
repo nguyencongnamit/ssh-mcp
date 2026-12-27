@@ -127,6 +127,10 @@ type Ephemeral struct {
 // PathsExtension must match helper.PathsExtension.
 const PathsExtension = "ssh-mcp-paths@ssh-mcp"
 
+// WinPathsExtension must match helper.WinPathsExtension: the Windows path
+// policy, for a Windows check-in agent.
+const WinPathsExtension = "ssh-mcp-winpaths@ssh-mcp"
+
 // IssueLive mints a key pair and a live-tools certificate. keyID ends up in
 // the target's sshd log, so it carries the caller identity and call ID.
 // sourceAddr is the CIDR list sshd will see the connection from: the

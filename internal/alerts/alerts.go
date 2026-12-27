@@ -209,6 +209,16 @@ func (w *Watcher) Evaluate(r store.Record) []Alert {
 		}
 	}
 	switch {
+	case r.Tool == "agent_silent" || r.Tool == "agent_back":
+		title := "Agent stopped checking in: %s"
+		if r.Tool == "agent_back" {
+			title = "Agent checking in again: %s"
+		}
+		emit(Alert{Rule: "agent_silence", Identity: r.Identity, Host: r.Host, Tool: r.Tool,
+			Title: fmt.Sprintf(title, r.Host), Detail: r.Reason}, fmt.Sprintf("agent|%d", r.ID))
+	case r.Tool == "agent_enroll" || r.Tool == "agent_policy_changed" || (r.Tool == "agent_auth" && r.Decision == "deny"):
+		emit(Alert{Rule: "agent_event", Identity: r.Identity, Host: r.Host, Tool: r.Tool,
+			Title: fmt.Sprintf("Agent: %s on %s", r.Tool, r.Host), Detail: r.Reason}, fmt.Sprintf("agentev|%s|%s", r.Tool, r.Host))
 	case r.Decision == "deny":
 		ts := append(w.denies[r.Identity], now)
 		cut := 0
@@ -226,7 +236,8 @@ func (w *Watcher) Evaluate(r store.Record) []Alert {
 		emit(Alert{Rule: "host_refusal", Identity: r.Identity, Host: r.Host, Tool: r.Tool,
 			Title:  "Target refused a call the server allowed",
 			Detail: r.Reason}, fmt.Sprintf("host|%s|%s", r.Identity, r.Host))
-	case r.Decision == "admin" && (r.Tool == "kill" || r.Tool == "unkill" || r.Tool == "token_revoke" || r.Tool == "token_create"):
+	case r.Decision == "admin" && (r.Tool == "kill" || r.Tool == "unkill" || r.Tool == "token_revoke" || r.Tool == "token_create" ||
+		r.Tool == "agent_revoke" || r.Tool == "agent_stop" || r.Tool == "agent_start" || r.Tool == "agent_join_token"):
 		emit(Alert{Rule: "admin_action", Identity: r.Identity, Tool: r.Tool,
 			Title:  fmt.Sprintf("Console: %s %s", r.Tool, r.Args),
 			Detail: r.Reason}, fmt.Sprintf("admin|%d", r.ID))

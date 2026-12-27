@@ -29,23 +29,31 @@ type Host struct {
 	ID   string            `yaml:"id" json:"id"`
 	Name string            `yaml:"name" json:"name"`
 	Tags map[string]string `yaml:"tags" json:"tags"`
-	// Transport is "ssm" (default for EC2), "direct" or "jump".
+	// Transport is "ssm" (default for EC2), "direct", "jump" or "agent"
+	// (reached only through the host's check-in agent).
 	Transport string `yaml:"transport" json:"transport"`
 	// Address is host:port for the direct and jump transports.
 	Address string `yaml:"address,omitempty" json:"-"`
 	Region  string `yaml:"region,omitempty" json:"region,omitempty"`
 	// Profile/RoleARN select AWS credentials for multi-account setups.
 	Profile string `yaml:"profile,omitempty" json:"-"`
-	// OS is "linux" (default) or "windows". Windows hosts are reached only
-	// through fixed SSM Command documents (internal/winssm), never SSH.
+	// OS is "linux" (default), "windows" or "macos". Windows hosts are
+	// reached through fixed SSM Command documents (internal/winssm) or their
+	// agent, never SSH; macOS hosts only through their agent.
 	OS string `yaml:"os,omitempty" json:"os,omitempty"`
 }
 
 // OSWindows marks a Windows host.
 const OSWindows = "windows"
 
+// OSMacOS marks a macOS host (agent transport only).
+const OSMacOS = "macos"
+
 // IsWindows reports whether h is a Windows host.
 func (h Host) IsWindows() bool { return h.OS == OSWindows }
+
+// IsMacOS reports whether h is a macOS host.
+func (h Host) IsMacOS() bool { return h.OS == OSMacOS }
 
 // Source returns the current hosts.
 type Source interface {
@@ -84,11 +92,15 @@ func LoadStatic(path string) (*Static, error) {
 		switch doc.Hosts[i].OS {
 		case "", "linux":
 		case OSWindows:
-			if doc.Hosts[i].Transport != "ssm" {
-				return nil, fmt.Errorf("%s: windows host %q must use the ssm transport", path, h.ID)
+			if t := doc.Hosts[i].Transport; t != "ssm" && t != "agent" {
+				return nil, fmt.Errorf("%s: windows host %q must use the ssm or agent transport", path, h.ID)
+			}
+		case OSMacOS:
+			if doc.Hosts[i].Transport != "agent" {
+				return nil, fmt.Errorf("%s: macos host %q must use the agent transport", path, h.ID)
 			}
 		default:
-			return nil, fmt.Errorf("%s: host %q: unknown os %q (linux or windows)", path, h.ID, h.OS)
+			return nil, fmt.Errorf("%s: host %q: unknown os %q (linux, windows or macos)", path, h.ID, h.OS)
 		}
 		switch doc.Hosts[i].Transport {
 		case "direct", "jump":
@@ -96,8 +108,13 @@ func LoadStatic(path string) (*Static, error) {
 				return nil, fmt.Errorf("%s: host %q uses %s transport but has no address", path, h.ID, h.Transport)
 			}
 		case "ssm":
+		case "agent":
+			// Reached only through its check-in agent: no SSH, no address.
+			if h.Address != "" {
+				return nil, fmt.Errorf("%s: host %q uses the agent transport and must not have an address", path, h.ID)
+			}
 		default:
-			return nil, fmt.Errorf("%s: host %q: unknown transport %q", path, h.ID, h.Transport)
+			return nil, fmt.Errorf("%s: host %q: unknown transport %q (ssm, direct, jump, agent)", path, h.ID, h.Transport)
 		}
 		if doc.Hosts[i].Name == "" {
 			doc.Hosts[i].Name = h.ID

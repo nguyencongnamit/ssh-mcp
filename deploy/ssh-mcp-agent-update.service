@@ -1,0 +1,24 @@
+# Applies a signed ssh-mcp-agent release that the agent parked in its state
+# directory: checks the signature against the release key pinned in
+# /etc/ssh-mcp/agent-release.pub, refuses downgrades, checks the SHA-256,
+# keeps the running binary as .prev, restarts, and rolls back unless the new
+# version sends a heartbeat within two minutes. Installed only with
+# RELEASE_KEY_FILE (install-agent.sh); without it there is no self-update.
+[Unit]
+Description=ssh-mcp check-in agent self-update (signed releases only)
+ConditionPathExists=/etc/ssh-mcp/agent-release.pub
+ConditionPathExists=!/etc/ssh-mcp/agent.disabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/ssh-mcp-agent update -config /etc/ssh-mcp/agent.json
+# Root, to replace the binary and restart the unit; nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/libexec /var/lib/ssh-mcp-agent
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+TimeoutStartSec=10min

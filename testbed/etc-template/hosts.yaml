@@ -14,3 +14,13 @@ hosts:
     transport: jump
     address: target:22
     tags: { env: staging, team: platform }
+  # The same machine as web-1, reached through its check-in agent.
+  - id: web-1a
+    name: web-1a
+    transport: agent
+    tags: { env: staging, team: platform }
+  # Agent only: no inbound port.
+  - id: web-3
+    name: web-3
+    transport: agent
+    tags: { env: staging, team: platform }

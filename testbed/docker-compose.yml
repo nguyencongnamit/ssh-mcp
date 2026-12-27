@@ -1,4 +1,7 @@
-# Local test bed: one target, one ssh-mcp server, direct transport (no AWS).
+# Local test bed: one target, one ssh-mcp server, direct transport (no AWS),
+# plus the check-in agent route: the target also runs the agent (web-1a, so
+# both routes read the same machine), an agent-only host with no inbound
+# port at all (web-3), and MinIO over TLS as the evidence bucket.
 # Run ./up.sh, then: go test -tags e2e ./testbed/e2e/
 name: ssh-mcp-testbed
 services:
@@ -13,13 +16,31 @@ services:
     # defaults lack the first two). The helper keeps only these and drops
     # the rest of Docker's default set itself.
     cap_add: [SYS_PTRACE, DAC_READ_SEARCH, NET_ADMIN]
+    environment: { AGENT_HOST: web-1a, AGENT_INCIDENT: "1", AGENT_MEMORY: "1" }
+  # Agent only: no sshd and no published port. Same image as the target,
+  # so the same planted intrusion runs on it.
+  agenthost:
+    build:
+      context: ./target
+      args: { BASE: "${TARGET_IMAGE:-ubuntu:22.04}" }
+    networks: [bed]
+    cap_add: [SYS_PTRACE, DAC_READ_SEARCH, NET_ADMIN]
+    environment: { AGENT_HOST: web-3, AGENT_INCIDENT: "1", AGENT_JOURNAL_HOURS: "2", NO_SSHD: "1" }
+  minio:
+    build: ./s3
+    networks: [bed]
+    command: ["server", "/data", "--certs-dir", "/certs", "--address", ":9000"]
+    environment: { MINIO_ROOT_USER: testbed-evidence, MINIO_ROOT_PASSWORD: testbed-evidence-not-a-secret }
+    volumes: ["./minio/certs:/certs:ro"]
   bastion:
     build: ./bastion
     # Static address: certificates for jump hosts are pinned to it.
     networks: { bed: { ipv4_address: 10.247.71.10 } }
   server:
     build: ./server
-    depends_on: [target, bastion]
+    depends_on: [target, bastion, minio]
+    # MinIO's test credentials (the agent route's evidence bucket).
+    environment: { AWS_ACCESS_KEY_ID: testbed-evidence, AWS_SECRET_ACCESS_KEY: testbed-evidence-not-a-secret }
     networks: [bed]
     ports: ["127.0.0.1:18471:8443", "127.0.0.1:18473:8444"]
     volumes: ["data:/var/lib/ssh-mcp/data"]

@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package helper implements ssh-mcp-helper, the only program an ssh-mcp
 // certificate can run on a target host (it is pinned as force-command).
 //
@@ -29,6 +31,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +66,9 @@ type Helper struct {
 	Now           func() time.Time
 	// procFD enables the /proc/self/fd re-check (Linux).
 	ProcFD bool
+	// Darwin selects the macOS commands and path forms (macOS agent):
+	// only protocol.MacAgentTools run.
+	Darwin bool
 	// DockerSocket is the read-only Docker proxy socket (default
 	// dockerproxy.DefaultListen). The helper never opens the Docker socket.
 	DockerSocket string
@@ -83,15 +90,25 @@ func New(pol pathpolicy.Policy) *Helper {
 		Timeout:       20 * time.Second,
 		Now:           time.Now,
 		ProcFD:        err == nil,
+		Darwin:        runtime.GOOS == "darwin",
 	}
 }
 
 // allowed applies the host floor and, when present, the certificate policy.
 func (h *Helper) allowed(p string, isDir bool) bool {
-	if !h.Policy.Allowed(p, isDir) {
+	pol, cert := h.Policy, h.CertPaths
+	if h.Darwin {
+		// One form for /etc, /var and /tmp, in the path and both policies.
+		p, pol = pathpolicy.DarwinCanonical(p), pol.DarwinCanonical()
+		if cert != nil {
+			c := cert.DarwinCanonical()
+			cert = &c
+		}
+	}
+	if !pol.Allowed(p, isDir) {
 		return false
 	}
-	return h.CertPaths == nil || h.CertPaths.Allowed(p, isDir)
+	return cert == nil || cert.Allowed(p, isDir)
 }
 
 // Run parses line, validates it, and writes the tool's output to out
@@ -105,6 +122,9 @@ func (h *Helper) Run(ctx context.Context, line string, out io.Writer) error {
 	args, err := protocol.Normalize(req.Tool, req.Args)
 	if err != nil {
 		return err
+	}
+	if h.Darwin && !slices.Contains(protocol.MacAgentTools, req.Tool) {
+		return fmt.Errorf("%w: %s is not on the macOS agent (it runs %s)", protocol.ErrInvalid, req.Tool, strings.Join(protocol.MacAgentTools, ", "))
 	}
 	if protocol.IsRootTool(req.Tool) {
 		// Re-encode the normalised arguments: only validated values go on.
@@ -126,6 +146,9 @@ func (h *Helper) Run(ctx context.Context, line string, out io.Writer) error {
 	case protocol.ToolPS:
 		return h.ps(ctx, w, args.(*protocol.PSArgs))
 	case protocol.ToolListeningPorts:
+		if h.Darwin {
+			return h.darwinListening(ctx, w)
+		}
 		return h.exec(ctx, w, "ss", "-tulnp")
 	case protocol.ToolJournal:
 		return h.journal(ctx, w, args.(*protocol.JournalArgs))
@@ -238,17 +261,22 @@ func reportExit(ctx context.Context, w io.Writer, err error) error {
 	return err
 }
 
+type section struct {
+	title string
+	name  string
+	argv  []string
+}
+
 func (h *Helper) hostOverview(ctx context.Context, w io.Writer) error {
-	sections := []struct {
-		title string
-		name  string
-		argv  []string
-	}{
+	sections := []section{
 		{"uname", "uname", []string{"-a"}},
 		{"uptime", "uptime", nil},
 		{"memory", "free", []string{"-m"}},
 		{"disk", "df", []string{"-hP"}},
 		{"cpus", "nproc", nil},
+	}
+	if h.Darwin {
+		sections = darwinOverview
 	}
 	for _, s := range sections {
 		fmt.Fprintf(w, "== %s ==\n", s.title)
@@ -263,7 +291,11 @@ func (h *Helper) hostOverview(ctx context.Context, w io.Writer) error {
 }
 
 func (h *Helper) ps(ctx context.Context, w io.Writer, a *protocol.PSArgs) error {
-	cmd, err := h.command(ctx, "ps", "-eo", "pid,user,pcpu,pmem,etime,args", "--sort=-pcpu")
+	argv := []string{"-eo", "pid,user,pcpu,pmem,etime,args", "--sort=-pcpu"}
+	if h.Darwin {
+		argv = []string{"-axo", "pid,user,pcpu,pmem,etime,args", "-r"} // BSD ps: -r sorts by CPU
+	}
+	cmd, err := h.command(ctx, "ps", argv...)
 	if err != nil {
 		return err
 	}
@@ -307,6 +339,12 @@ func (h *Helper) secureOpen(p string, wantDir bool) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", notFound(err)
 	}
+	// The policy is written for /etc and /var; macOS resolves them to
+	// /private/etc and /private/var. The file opened is the resolved one.
+	opened := resolved
+	if h.Darwin {
+		resolved = pathpolicy.DarwinCanonical(resolved)
+	}
 	if !h.allowed(resolved, wantDir) {
 		return nil, "", ErrDenied
 	}
@@ -314,7 +352,7 @@ func (h *Helper) secureOpen(p string, wantDir bool) (*os.File, string, error) {
 	if wantDir {
 		flags |= syscall.O_DIRECTORY
 	}
-	f, err := os.OpenFile(resolved, flags, 0)
+	f, err := os.OpenFile(opened, flags, 0)
 	if err != nil {
 		return nil, "", notFound(err)
 	}
@@ -339,7 +377,7 @@ func (h *Helper) secureOpen(p string, wantDir bool) (*os.File, string, error) {
 			return nil, "", ErrDenied
 		}
 		resolved = real
-	} else if lfi, err := os.Lstat(resolved); err != nil || !os.SameFile(fi, lfi) {
+	} else if lfi, err := os.Lstat(opened); err != nil || !os.SameFile(fi, lfi) {
 		f.Close()
 		return nil, "", ErrDenied
 	}

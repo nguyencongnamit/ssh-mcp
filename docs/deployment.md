@@ -254,6 +254,52 @@ aws ssm start-session --target <server-instance-id> \
   --parameters portNumber=8444,localPortNumber=8444
 ```
 
+## Which style to choose
+
+Two ways to reach a machine, same tools and guards ([agent](agent.md), [coverage](coverage.md)):
+
+| If the host… | Choose | Why |
+|---|---|---|
+| is in AWS with SSM, or reachable from the server | **agentless (ssh)** | nothing long-running on the host; no new code path that can be steered |
+| has no inbound path at all (behind NAT, other cloud, on premises, no SSM) | **agent** | outbound HTTPS only, through a proxy if needed |
+| must have no listening port, not even sshd | **agent** | the unit forbids binding; e2e asserts zero listeners |
+| needs a baseline and an alert when it goes silent | **agent** | heartbeat every N minutes |
+| needs "what ran in the last hours" before anyone looked | **agent** with the journal on | `recent_activity`; agentless sees only the present |
+| will see `sandbox_exec` use | **agentless**, or both routes | the read-only mirror needs SFTP |
+| is Windows | **ssm_doc** | the Windows agent is built but not yet routed |
+| is an evidence volume (forensics) | **agentless** | forensic floor over ssh |
+
+| | agentless | agent |
+|---|---|---|
+| Host footprint | user, helper, sshd drop-in; nothing runs between calls | a daemon as `agent-ro`, 256 MiB / 25 % CPU caps |
+| Reachability | server must reach the host (SSM, direct, jump) | host must reach the server's agent port |
+| Added risk | none beyond the SSH route | a long-running process holding a client certificate; the task key becomes a target ([threat model](threat-model.md#check-in-agent)) |
+| Operations | SSH CA, known_hosts, SSM tags | agent CA, task key, join tokens, renewals, releases, silence alerts |
+
+Routes can be mixed per host, tag or group ([routing](configuration.md#routing)), so a
+fleet can move one group at a time and keep ssh as the fallback.
+
+## Check-in agent
+
+1. Server: add `agents:` to the configuration ([example](configuration.md#check-in-agents)),
+   run `ssh-mcp agent ca-init`, open the agent port to the hosts only (not the internet),
+   and put the task key in KMS for production.
+2. Host: bootstrap the helper as for agentless hosts; without sshd use `SSHD=0`
+   (`ROOT_REPORT=1` for the root tools). Then:
+   ```sh
+   ssh-mcp agent token -host i-0123456789abcdef0 -ttl 1h      # on the server
+   sudo AGENT_SRC=./ssh-mcp-agent AGENT_SHA256=… SERVER_URL=https://ssh-mcp.example.internal:8445 \
+        SERVER_CA_FILE=./agent_ca.pem HOST_ID=i-0123456789abcdef0 JOIN_TOKEN=smja_… \
+        bash deploy/install-agent.sh                           # on the host
+   ```
+   Options: `PROXY`, `IDENTITY=auto|ec2|none`, `INCIDENT_MODE`, `MEMORY_CAPTURE`,
+   `JOURNAL_HOURS`, `RELEASE_KEY_FILE` (self-update), `UPLOAD_CA_FILE`.
+3. Check: `ssh-mcp agent list` shows the host active with a recent `last_seen`, and
+   `list_hosts` shows `route=agent`.
+4. Inventory: hosts that must never be reached over SSH get `transport: agent`.
+
+Windows: `deploy/windows/install-agent.ps1` (needs a manual test before use).
+
 ## Rollout checklist
 
 - [ ] Test bed green (`make test`, `make e2e`) on your build.

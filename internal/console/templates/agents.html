@@ -1,0 +1,37 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}
+<div class="pagehead"><div><div class="kicker">// check-in agents</div><h1>Agents</h1></div>
+<p class="sub right">Hosts that connect out to this server instead of being reached over SSH</p></div>
+{{if .Off}}
+<div class="card"><div class="emptystate"><b>Agents are off</b><span>Set <code>agents:</code> in the server config to accept check-in agents.</span></div></div>
+{{else}}
+{{if .Token}}
+<section class="card pad">
+  <h2>Join token for {{.TokenHost}}</h2>
+  <p class="sub">Shown once. Single use, for this host only, valid one hour. Put it in the agent's state directory as <code>join-token</code> (0600, owned by the agent user), then start the agent.</p>
+  <pre class="token">{{.Token}}</pre>
+</section>
+{{end}}
+<section class="card flush">
+  <div class="cardhead pad"><div><h2>Enrolled agents</h2><p class="sub">Revoke ends the agent's connection at once and it exits; it needs a new join token to come back. Stop is the kill switch: the agent exits and stays enrolled.</p></div>
+  <form method="post" action="/agents/token" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input name="host" placeholder="host ID" required> <button class="btn sm">New join token</button></form></div>
+  {{if .List}}
+  <div class="tablewrap"><table>
+  <thead><tr><th>Host</th><th>State</th><th>Route</th><th>Last check-in</th><th>Local policy</th><th>Identity</th><th>Version</th><th class="r">Action</th></tr></thead><tbody>
+  {{range .List}}<tr>
+    <td><a class="plain" href="/activity?{{q "host" .Host}}">{{if .Name}}{{.Name}}{{else}}{{.Host}}{{end}}</a><small class="muted block">{{.Host}}</small></td>
+    <td>{{if eq .State "active"}}<span class="status active"><span></span>Active</span>{{else}}<span class="status stopped"><span></span>{{.State}}</span>{{end}}</td>
+    <td>{{.Route}}<small class="muted block">{{.Trust}}{{if .Available}} · has {{.Available}}{{end}}</small></td>
+    <td class="nowrap">{{if .LastSeen}}{{since .LastSeen}}{{else}}never{{end}}</td>
+    <td><small>incident {{if .Incident}}on{{else}}off{{end}} · memory {{if .Memory}}on{{else}}off{{end}} · journal {{if .Journal}}on{{else}}off{{end}} · root helper {{if .RootHelper}}yes{{else}}no{{end}}</small><small class="muted block">policy {{.PolicyHash}}</small></td>
+    <td><small>{{.Identity}}</small><small class="muted block">cert until {{.NotAfter}}</small></td>
+    <td>{{.Version}}<small class="muted block"><a class="plain" href="/agents/{{.Host}}/baselines">{{.Baselines}} baselines</a></small></td>
+    <td class="r">{{if ne .State "revoked"}}
+      {{if eq .State "stopped"}}<form method="post" action="/agents/start" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="host" value="{{.Host}}"><button class="btn tertiary sm">Start</button></form>
+      {{else}}<form method="post" action="/agents/stop" class="inline" data-confirm="Stop the agent on {{.Host}}? It exits and the host is offline until started again."><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="host" value="{{.Host}}"><button class="btn tertiary sm">Stop</button></form>{{end}}
+      <form method="post" action="/agents/revoke" class="inline" data-confirm="Revoke the agent on {{.Host}}? It needs a new join token to enrol again."><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="host" value="{{.Host}}"><button class="btn danger sm">Revoke</button></form>
+    {{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<div class="emptystate"><b>No agents yet</b><span>Create a join token, install ssh-mcp-agent on the host and start it.</span></div>{{end}}
+</section>
+{{end}}
+{{end}}{{end}}

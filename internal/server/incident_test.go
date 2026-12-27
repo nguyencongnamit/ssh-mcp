@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/protocol"
@@ -232,6 +233,38 @@ incident_mode:
 	cs2, _ := h2.session(t, h2.tok["ops-bot"])
 	if out, isErr := call(t, cs2, protocol.ToolIncidentSnapshot, map[string]any{"host": "iis-staging", "reason": "INC-0042 web shell"}); !isErr || !strings.Contains(out, "S3 evidence sink") {
 		t.Fatal(out)
+	}
+}
+
+// A Windows host whose check-in agent is on the route collects the
+// snapshot itself: the agent gets the incident grant and the Windows path
+// policy, and the SSM document does not run.
+func TestWindowsIncidentSnapshotOverAgent(t *testing.T) {
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	pol := testPolicy + `
+incident_mode:
+  - { name: iis, ids: [i-0ccccccccccccccc3], until: "` + future + `" }
+`
+	rl := &routedLive{}
+	h := newHarnessWith(t, pol, func(s *Server) {
+		s.Live = rl
+		s.Evidence = &evidence.S3Sink{Cfg: evidence.S3{Bucket: "example-evidence", Prefix: "ir"}}
+	})
+	cs, _ := h.session(t, h.tok["ops-bot"])
+	out, isErr := call(t, cs, protocol.ToolIncidentSnapshot, map[string]any{"host": "iis-staging", "reason": "INC-0042 web shell", "hours": 6})
+	if isErr || h.win.n() != 0 || len(rl.evidence) != 1 || !strings.Contains(out, "state:  complete") {
+		t.Fatalf("ssm=%d agent=%d: %s", h.win.n(), len(rl.evidence), out)
+	}
+	var a protocol.SnapshotArgs
+	if err := json.Unmarshal(rl.evidence[0].Args, &a); err != nil || a.Reason != "INC-0042 web shell" || a.Hours != 6 {
+		t.Fatalf("args %s", rl.evidence[0].Args)
+	}
+	var g protocol.Grant
+	if err := json.Unmarshal([]byte(rl.ext[protocol.IncidentExtension]), &g); err != nil || g.Tool != protocol.ToolIncidentSnapshot || g.Reason != a.Reason {
+		t.Fatalf("grant %+v %v", g, err)
+	}
+	if !strings.Contains(rl.ext[ca.WinPathsExtension], "allow") {
+		t.Fatalf("Windows path policy missing: %v", rl.ext)
 	}
 }
 

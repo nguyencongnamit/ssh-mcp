@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // The root helper (ssh-mcp-helper --root-report) listens on a unix socket
@@ -56,6 +57,31 @@ type Grant struct {
 	Call int64 `json:"call"`
 	// Approver is the console identity that approved memory_capture.
 	Approver string `json:"approver,omitempty"`
+}
+
+// CheckGrant decodes an IncidentExtension value and checks it allows one
+// call of tool with reason at now. Hosts run it on top of the certificate
+// check: the root helper on Linux, the check-in agent on Windows.
+func CheckGrant(js, tool, reason string, now time.Time) (*Grant, error) {
+	var g Grant
+	dec := json.NewDecoder(strings.NewReader(js))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&g); err != nil {
+		return nil, fmt.Errorf("incident grant: %v", err)
+	}
+	switch {
+	case g.Tool != tool:
+		return nil, fmt.Errorf("incident grant is for %q, not %q", g.Tool, tool)
+	case g.Reason != reason:
+		return nil, errors.New("incident grant reason does not match the request")
+	case g.Call <= 0:
+		return nil, errors.New("incident grant has no audit call ID")
+	case !now.Before(time.Unix(g.Until, 0)):
+		return nil, fmt.Errorf("incident mode for this host expired at %s", time.Unix(g.Until, 0).UTC().Format(time.RFC3339))
+	case tool == ToolMemoryCapture && g.Approver == "":
+		return nil, errors.New("memory_capture needs a second person's approval")
+	}
+	return &g, nil
 }
 
 // ParseRootRequest decodes and size-checks a root request line.

@@ -29,3 +29,21 @@ console:
   password_hash: "$2a$12$..."   # ssh-mcp console passwd
   timezone: UTC
 ```
+
+**Behind Cloudflare Access** the console can take the proxy's sign-in instead of
+Basic auth, so there is one login, not two. With `access` set, every request
+must carry Access's signed assertion (`Cf-Access-Jwt-Assertion` header or the
+`CF_Authorization` cookie). The console verifies it itself: RS256 with a key
+from `https://<team_domain>/cdn-cgi/access/certs`, issuer, the application's
+audience tag, expiry and the allowed emails. A request that reaches the
+listener without passing through Access is refused (403); Basic auth is off in
+this mode. Console actions are audited as `console:<email>`.
+
+```yaml
+console:
+  listen: 127.0.0.1:8444            # reachable only through the tunnel
+  access:
+    team_domain: example.cloudflareaccess.com
+    aud: <application audience tag>
+    allowed_emails: [owner@example.com]
+```

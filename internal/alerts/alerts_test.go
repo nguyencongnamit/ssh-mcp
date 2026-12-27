@@ -208,3 +208,28 @@ func TestIncidentAlerts(t *testing.T) {
 		t.Errorf("approval: %+v", a)
 	}
 }
+
+func TestAgentAlerts(t *testing.T) {
+	w, _ := watcher(t)
+	cases := []struct {
+		r    store.Record
+		rule string
+	}{
+		{store.Record{ID: 1, Identity: "system:agent", Host: "web-1", Tool: "agent_silent", Decision: "alert", Reason: "no check-in since 2026-12-25T00:00:00Z"}, "agent_silence"},
+		{store.Record{ID: 2, Identity: "system:agent", Host: "web-1", Tool: "agent_back", Decision: "info"}, "agent_silence"},
+		{store.Record{ID: 3, Identity: "system:agent", Host: "web-1", Tool: "agent_enroll", Decision: "allow"}, "agent_event"},
+		{store.Record{ID: 4, Identity: "system:agent", Host: "web-1", Tool: "agent_policy_changed", Decision: "info"}, "agent_event"},
+		{store.Record{ID: 5, Identity: "system:agent", Host: "web-1", Tool: "agent_auth", Decision: "deny"}, "agent_event"},
+		{store.Record{ID: 6, Identity: "console:admin", Host: "web-1", Tool: "agent_revoke", Decision: "admin"}, "admin_action"},
+	}
+	for _, c := range cases {
+		as := w.Evaluate(c.r)
+		if len(as) != 1 || as[0].Rule != c.rule || as[0].Host != c.r.Host && c.rule != "admin_action" {
+			t.Errorf("%s: %+v", c.r.Tool, as)
+		}
+	}
+	// Each silence record alerts, even inside the cooldown.
+	if as := w.Evaluate(store.Record{ID: 7, Host: "web-1", Tool: "agent_silent", Decision: "alert"}); len(as) != 1 {
+		t.Fatal("second silence not alerted")
+	}
+}

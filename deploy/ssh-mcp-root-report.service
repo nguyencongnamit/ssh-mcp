@@ -43,6 +43,9 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# The helper installs its own, tighter filter on every request child; that
+# needs seccomp(), which @system-service does not include.
+SystemCallFilter=seccomp
 SystemCallFilter=~@debug @mount @module @raw-io @reboot @swap @clock @cpu-emulation @obsolete
 SystemCallErrorNumber=EPERM
 # Evidence collection must not starve the incident host.

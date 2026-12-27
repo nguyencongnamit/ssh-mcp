@@ -35,6 +35,14 @@ func TestStaticWindowsNeedsSSM(t *testing.T) {
 	if _, err := LoadStatic(write("hosts:\n  - {id: w1, os: windows, transport: direct, address: 10.0.0.1:22}\n")); err == nil {
 		t.Fatal("windows over direct must be refused")
 	}
+	if _, err := LoadStatic(write("hosts:\n  - {id: m1, os: macos, transport: agent}\n")); err != nil {
+		t.Fatalf("macos over agent: %v", err)
+	}
+	for _, tr := range []string{"ssm", "direct, address: 10.0.0.2:22"} {
+		if _, err := LoadStatic(write("hosts:\n  - {id: m1, os: macos, transport: " + tr + "}\n")); err == nil {
+			t.Fatalf("macos over %s must be refused", tr)
+		}
+	}
 	if _, err := LoadStatic(write("hosts:\n  - {id: w1, os: plan9}\n")); err == nil {
 		t.Fatal("unknown os must be refused")
 	}
