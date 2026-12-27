@@ -49,6 +49,26 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File testbed\windows\run-scripts.ps1 -Docs "${{ runner.temp }}\docs"
 
+  windows-service:
+    name: Windows agent service on ${{ matrix.os }} (installer, every tool under its account, uninstaller)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - name: Install IIS (for iis_overview and the IIS read grant)
+        shell: powershell
+        run: Install-WindowsFeature -Name Web-Server | Out-Null
+      - name: Install, run every tool as NT SERVICE\ssh-mcp-agent, uninstall
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File testbed\windows\service-check.ps1 -Work "${{ runner.temp }}\svc"
+
   forensics:
     name: Forensic mounts (NTFS, ext4, XFS, LVM) and parser
     runs-on: ubuntu-24.04
