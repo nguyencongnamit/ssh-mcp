@@ -122,9 +122,10 @@ cat > "$plist" <<PLIST
   <!-- Restart on a failure only: stopped, disabled and revoked exit 0. -->
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>ProcessType</key><string>Background</string>
-  <key>LowPriorityIO</key><true/>
-  <key>Nice</key><integer>10</integer>
+  <!-- Standard, not Background: Background throttles the agent's own disk and
+       network so much that a start (and the kill switch check) can stall. -->
+  <key>ProcessType</key><string>Standard</string>
+  <key>Nice</key><integer>5</integer>
   <key>Umask</key><integer>63</integer>
   <key>WorkingDirectory</key><string>/</string>
   <key>StandardOutPath</key><string>$LOG</string>

@@ -47,21 +47,25 @@ sudo launchctl print system/org.ssh-mcp.agent | grep -E '^\s*(state|last exit co
 sudo touch /etc/ssh-mcp/agent.disabled
 sudo -u _sshmcpagent test -e /etc/ssh-mcp/agent.disabled && echo "   the agent's user sees the kill switch file"
 sudo launchctl kickstart -k system/org.ssh-mcp.agent || echo "   kickstart failed: $?"
-sleep 8
-st=$(sudo launchctl print system/org.ssh-mcp.agent)
-echo "$st" | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   after: /'
-echo "-- agent log"; sudo tail -8 /var/log/ssh-mcp-agent.log | sed 's/^/   /'
+# Wait for the kicked instance (and any spawn launchd had already scheduled) to exit.
+for _ in $(seq 1 30); do
+  st=$(sudo launchctl print system/org.ssh-mcp.agent)
+  if echo "$st" | grep -q "state = not running"; then break; fi
+  sleep 2
+done
+echo "$st" | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   after: /' || true
+echo "-- agent log"; sudo tail -8 /var/log/ssh-mcp-agent.log | sed 's/^/   /' || true
 pid=$(echo "$st" | awk '/^\tpid = /{print $3}')
 if [ -n "$pid" ]; then
-  echo "-- running pid $pid"; ps -o pid,user,stat,etime,command -p "$pid" | sed 's/^/   /'
-  sudo sample "$pid" 1 -mayDie 2>/dev/null | grep -E "^\s+[0-9]+ .*(main|runtime|syscall|agent)" | head -15 | sed 's/^/   /'
+  echo "-- still running: pid $pid"; ps -o pid,user,stat,etime,command -p "$pid" | sed 's/^/   /' || true
+  sudo sample "$pid" 1 -mayDie 2>/dev/null | head -40 | sed 's/^/   /' || true
 fi
-echo "-- launchd"; sudo log show --last 3m --style compact --predicate 'eventMessage CONTAINS "org.ssh-mcp.agent"' 2>/dev/null | tail -25 | sed 's/^/   /'
-sleep 20
-st=$(sudo launchctl print system/org.ssh-mcp.agent)
-echo "$st" | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   after 28s: /'
-echo "-- agent log"; sudo tail -8 /var/log/ssh-mcp-agent.log | sed 's/^/   /'
-expect "disabled agent exits 0 and stays down" 'echo "$st" | grep -q "state = not running" && echo "$st" | grep -q "last exit code = 0"'
+# Stays down: launchd does not bring it back.
+sleep 35
+st2=$(sudo launchctl print system/org.ssh-mcp.agent)
+echo "$st2" | grep -E '^\s*(state|last exit code|runs) =' | sed 's/^/   35 s later: /' || true
+expect "disabled agent exits 0" 'echo "$st" | grep -q "state = not running" && echo "$st" | grep -q "last exit code = 0"'
+expect "and stays down" 'echo "$st2" | grep -q "state = not running"'
 
 echo "== uninstall"
 sudo ./deploy/macos/uninstall-agent.sh
