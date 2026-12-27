@@ -43,11 +43,14 @@ if (cd / && sudo -u _sshmcpagent /tmp/agentprobe _sshmcpagent); then echo "pass 
 rm -f /tmp/agentprobe
 
 echo "== kill switch"
+sudo launchctl print system/org.ssh-mcp.agent | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   before: /'
 sudo touch /etc/ssh-mcp/agent.disabled
-sudo launchctl kickstart -k system/org.ssh-mcp.agent || true
+sudo -u _sshmcpagent test -e /etc/ssh-mcp/agent.disabled && echo "   the agent's user sees the kill switch file"
+sudo launchctl kickstart -k system/org.ssh-mcp.agent || echo "   kickstart failed: $?"
 sleep 8
 st=$(sudo launchctl print system/org.ssh-mcp.agent)
-echo "$st" | grep -E '^\s*(state|last exit code|runs) =' | sed 's/^/   /'
+echo "$st" | grep -E '^\s*(state|last exit code|runs|pid) =' | sed 's/^/   after: /'
+echo "-- agent log"; sudo tail -8 /var/log/ssh-mcp-agent.log | sed 's/^/   /'
 expect "disabled agent exits 0 and stays down" 'echo "$st" | grep -q "state = not running" && echo "$st" | grep -q "last exit code = 0"'
 
 echo "== uninstall"
