@@ -93,7 +93,11 @@ func (o *winOut) row(r WinRow) {
 }
 
 // page returns the page at offset (characters), with the SSM marker.
+// An offset of -1 returns everything (incident_snapshot).
 func (o *winOut) page(offset int) string {
+	if offset < 0 {
+		return o.b.String()
+	}
 	all := []rune(o.b.String())
 	if offset >= len(all) {
 		if offset > 0 {
@@ -247,6 +251,9 @@ type WinProc struct {
 
 func formatPS(ps []WinProc, p map[string]string, offset int) string {
 	limit := atoiIn(p["Limit"], 100, 1, 500)
+	if p["snapshot"] == "1" { // incident_snapshot: every process
+		limit = len(ps)
+	}
 	byPID := map[uint32]WinProc{}
 	for _, x := range ps {
 		byPID[x.PID] = x
@@ -539,6 +546,9 @@ type WinEvents interface {
 
 func formatEvents(sys WinEvents, p map[string]string, offset int) (string, error) {
 	max := atoiIn(p["MaxEvents"], 100, 1, 500)
+	if p["snapshot"] == "1" { // incident_snapshot (winParams never passes this name)
+		max = snapMaxEvents
+	}
 	contains := p["Contains"]
 	q := WinEventQuery{Channel: p["Channel"], XPath: eventXPath(p["Ids"], p["Since"], p["Until"]), Max: max, Oldest: p["Order"] == "oldest"}
 	if contains != "" {
@@ -638,7 +648,62 @@ func isNotFound(err error) bool {
 	return strings.Contains(s, "cannot find") || strings.Contains(s, "not exist") || strings.Contains(s, "no such")
 }
 
-func formatAutoruns(r WinRegistry, svcs []WinService, svcErr error, offset int) string {
+// WinWMIObject is one WMI object as MOF text.
+type WinWMIObject struct{ Text, Err string }
+
+// WinWMI reads WMI event subscriptions (Win32: WMI's COM interface).
+type WinWMI interface {
+	WMISubscriptions() ([]WinWMIObject, error)
+}
+
+var (
+	mofClass = regexp.MustCompile(`(?m)^\s*instance of (\w+)`)
+	mofProp  = regexp.MustCompile(`(?m)^\s*(\w+)\s*=\s*(.*?);\s*$`)
+)
+
+// wmiFields are the properties shown, as in the SSM document.
+var wmiFields = []string{"Name", "Query", "QueryLanguage", "EventNamespace", "CommandLineTemplate", "ExecutablePath", "WorkingDirectory", "ScriptingEngine", "ScriptText", "ScriptFileName", "Filter", "Consumer", "CreatorSID"}
+
+// wmiRow turns an object's MOF text into a row.
+func wmiRow(mof string) WinRow {
+	cls := ""
+	if m := mofClass.FindStringSubmatch(mof); m != nil {
+		cls = m[1]
+	}
+	props := map[string]string{}
+	for _, m := range mofProp.FindAllStringSubmatch(mof, -1) {
+		v := m[2]
+		if len(v) >= 2 && v[0] == '"' {
+			if u, err := strconv.Unquote(v); err == nil {
+				v = u
+			}
+		}
+		props[m[1]] = v
+	}
+	row := WinRow{{"kind", "wmi"}, {"class", cls}}
+	for _, f := range wmiFields {
+		if v, ok := props[f]; ok {
+			row = append(row, WinKV{f, truncRunes(flatSpace(v), 500)})
+		}
+	}
+	return row
+}
+
+func wmiRows(o *winOut, w WinWMI) {
+	objs, err := w.WMISubscriptions()
+	if err != nil {
+		o.row(WinRow{{"kind", "unreadable"}, {"where", "wmi"}, {"key", `ROOT\subscription`}, {"error", err.Error()}})
+	}
+	for _, x := range objs {
+		if x.Err != "" {
+			o.row(WinRow{{"kind", "unreadable"}, {"where", "wmi"}, {"error", x.Err}})
+			continue
+		}
+		o.row(wmiRow(x.Text))
+	}
+}
+
+func formatAutoruns(r WinRegistry, w WinWMI, svcs []WinService, svcErr error, offset int) string {
 	var o winOut
 	for _, k := range runKeys {
 		regRows(&o, r, "machine", `HKLM\`+k, nil)
@@ -694,7 +759,7 @@ func formatAutoruns(r WinRegistry, svcs []WinService, svcErr error, offset int) 
 			o.row(WinRow{{"kind", "startup_folder"}, {"path", d + `\` + e.Name()}, {"size", size}, {"modified", mod}})
 		}
 	}
-	o.row(WinRow{{"kind", "not_collected"}, {"what", "WMI event subscriptions"}, {"why", "needs WMI, which the agent does not use; the SSM route reads them"}})
+	wmiRows(&o, w)
 	if svcErr != nil {
 		o.row(WinRow{{"kind", "unreadable"}, {"where", "services"}, {"error", svcErr.Error()}})
 	}

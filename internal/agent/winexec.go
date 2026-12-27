@@ -9,6 +9,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/agentproto"
 	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
@@ -19,9 +22,9 @@ import (
 )
 
 // The Windows agent runs the Windows catalog in Go, through Win32 and
-// COM calls only: no PowerShell, no WMI, no process is started. The tool
-// it does not run (incident_snapshot) stays on the SSM document route: the server routes each call by tool
-// (route.Router.ChooseTool). Paths are checked against the
+// COM calls only (WMI only for the three fixed subscription queries in
+// autoruns): no PowerShell, no process is started. The server routes
+// each call by tool (route.Router.ChooseTool). Paths are checked against the
 // Windows path policy the certificate carries (WinPathsExtension), never
 // the Linux one. Paths take
 // the same checks as the SSM documents (winssm.CleanPath: no UNC, device,
@@ -41,6 +44,7 @@ type WinSys interface {
 	WinAccounts
 	WinTasks
 	WinFiles
+	WinWMI
 }
 
 // WinExecutor is the Windows agent's executor.
@@ -52,11 +56,23 @@ type WinExecutor struct {
 	// opened (itself on Windows; a test directory in tests).
 	OSPath   func(win string) string
 	ReadRoot func(path string, max int64) ([]byte, error)
+	// Now is the clock for incident grants (tests); nil is time.Now.
+	Now func() time.Time
 }
 
 func (e *WinExecutor) prepare(t *agentproto.Task) (*pathpolicy.Policy, error) {
+	if protocol.IsStreamTool(t.Tool) {
+		return nil, refused("%s is an evidence tool: it streams to the evidence bucket, not as text", t.Tool)
+	}
+	_, paths, err := e.verify(t)
+	return paths, err
+}
+
+// verify checks the task's tool and certificate and returns the
+// certificate with its Windows path policy.
+func (e *WinExecutor) verify(t *agentproto.Task) (*ssh.Certificate, *pathpolicy.Policy, error) {
 	if !slices.Contains(WinTools, t.Tool) {
-		return nil, refused("%s is not on the Windows agent yet; the server runs it through the SSM documents", t.Tool)
+		return nil, nil, refused("%s is not on the Windows agent yet; the server runs it through the SSM documents", t.Tool)
 	}
 	read := e.ReadRoot
 	if read == nil {
@@ -64,21 +80,21 @@ func (e *WinExecutor) prepare(t *agentproto.Task) (*pathpolicy.Policy, error) {
 	}
 	caKeys, err := read(e.Cfg.SSHCA, 64<<10)
 	if err != nil {
-		return nil, fmt.Errorf("SSH CA: %w", err)
+		return nil, nil, fmt.Errorf("SSH CA: %w", err)
 	}
 	auth := []byte(t.Auth + "\n")
 	cert, err := helper.VerifyCert(auth, caKeys)
 	if err != nil {
-		return nil, refused("%v", err)
+		return nil, nil, refused("%v", err)
 	}
 	if !slices.Contains(cert.ValidPrincipals, ca.PrincipalLive) {
-		return nil, refused("certificate is not a live-tool certificate")
+		return nil, nil, refused("certificate is not a live-tool certificate")
 	}
 	paths, err := helper.CertWinPolicy(auth, caKeys)
 	if err != nil {
-		return nil, refused("%v", err)
+		return nil, nil, refused("%v", err)
 	}
-	return paths, nil
+	return cert, paths, nil
 }
 
 // winPath checks p against the floor and the certificate and returns the
@@ -189,7 +205,7 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 			return "", err
 		}
 		svcs, serr := e.Sys.Services()
-		return formatAutoruns(e.Sys, svcs, serr, off), nil
+		return formatAutoruns(e.Sys, e.Sys, svcs, serr, off), nil
 	case protocol.ToolLocalAccounts:
 		_, off, err := winParams(t.Tool, t.Args)
 		if err != nil {
@@ -207,13 +223,7 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 		if err != nil {
 			return "", err
 		}
-		tasks, terr := e.Sys.Tasks()
-		var note string
-		if terr != nil {
-			note = "# the Task Scheduler refused the agent (" + terr.Error() + "): read from the task files, which hold no run history (last_run, last_result, next_run)"
-			tasks, terr = tasksFromFiles(e.Sys, orDefaultStr(e.Sys.Env("windir"), `C:\Windows`)+`\System32\Tasks`), nil
-		}
-		return formatTasks(tasks, terr, note, p["IncludeMicrosoft"] == "true", off), nil
+		return e.tasks(p["IncludeMicrosoft"] == "true", off), nil
 	case protocol.ToolIISOverview:
 		_, off, err := winParams(t.Tool, t.Args)
 		if err != nil {
@@ -340,9 +350,19 @@ func (e *WinExecutor) RunText(_ context.Context, t *agentproto.Task) (string, er
 	return "", refused("unhandled tool")
 }
 
-// RunStream implements Executor: no evidence tools on the Windows agent.
-func (e *WinExecutor) RunStream(context.Context, *agentproto.Task, io.Writer) error {
-	return refused("evidence tools are not on the Windows agent; incident_snapshot runs through the SSM documents")
+// tasks reads the tasks through the Task Scheduler, or from the task
+// files with run history from its event channel when the Task Scheduler
+// refuses the agent's account (it refuses write-restricted tokens).
+func (e *WinExecutor) tasks(includeMS bool, off int) string {
+	tasks, terr := e.Sys.Tasks()
+	var note string
+	var h *taskHistory
+	if terr != nil {
+		note = "# the Task Scheduler refused the agent (" + terr.Error() + "): read from the task files, which hold no next_run"
+		tasks, terr = tasksFromFiles(e.Sys, orDefaultStr(e.Sys.Env("windir"), `C:\Windows`)+`\System32\Tasks`), nil
+		h = readTaskHistory(e.Sys)
+	}
+	return formatTasks(tasks, terr, note, includeMS, h, off)
 }
 
 // Inventory implements Executor.

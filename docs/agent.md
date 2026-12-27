@@ -197,8 +197,9 @@ the host on the server.
 
 ## Windows status
 
-The Windows service runs the Windows catalog, except `incident_snapshot`, through Win32
-and COM calls only: no PowerShell, no WMI, no child process. Tested on Windows 11 ARM64 under the real service
+The Windows service runs the whole Windows catalog through Win32 and COM calls only: no
+PowerShell, no child process, and WMI only for three fixed queries of its subscription
+classes. Tested on Windows 11 ARM64 under the real service
 account; **Windows Server still needs a manual run.**
 
 | Tool | Win32 source | What the service account cannot read |
@@ -208,15 +209,28 @@ account; **Windows Server still needs a manual run.**
 | `listening_ports` | `GetExtendedTcpTable` / `GetExtendedUdpTable` with owning PID | — |
 | `services` | Service Control Manager, query rights only | a service whose DACL denies it: `unreadable` |
 | `event_log` | `EvtQuery` (XPath built from the validated IDs and times), `EvtRender`, `EvtFormatMessage` | Security needs Event Log Readers (below) |
-| `autoruns` | registry Run/RunOnce, Winlogon, AppInit, LSA, IFEO; startup folders; non-default services | other users' hives and profiles: `unreadable` rows. WMI subscriptions: `not_collected` (SSM route) |
+| `autoruns` | registry Run/RunOnce, Winlogon, AppInit, LSA, IFEO; startup folders; non-default services ; WMI event subscriptions (`__EventFilter`, every `__EventConsumer`, `__FilterToConsumerBinding` in `ROOT\subscription`, through WMI's COM interface) | other users' hives and profiles, and WMI objects WMI will not show the account: `unreadable` rows |
 | `local_accounts` | `NetUserEnum`, `NetLocalGroupGetMembers` (groups by SID), WTS sessions | sessions: refused for the virtual account (use `event_log` 4624/4634) |
 | `defender_status` | Defender registry keys; detections (1116, 1117) and configuration changes (5001, 5007, 5013) from its event channel | exclusions (SYSTEM only): `unreadable` |
-| `scheduled_tasks` | Task Scheduler COM interface (read methods only); it refuses a write-restricted caller, so the agent falls back to the task definitions in `System32\Tasks` (installer grant, below) | run history (`last_run`, `last_result`, `next_run`) on the file fallback; files Windows protects (owned by TrustedInstaller): `unreadable` |
+| `scheduled_tasks` | Task Scheduler COM interface (read methods only); it refuses a write-restricted caller, so the agent falls back to the task definitions in `System32\Tasks` (installer grant, below) | on the file fallback, `next_run`; `last_run` and `last_result` come from the Task Scheduler event channel when the host keeps task history (off by default: the output says so). Files Windows protects (owned by TrustedInstaller): `unreadable` |
 | `iis_overview` | `applicationHost.config` (installer grant when IIS is installed), `web.config` for the machine key check, `w3wp.exe` and its children from the process list | without the grant, the configuration: `unreadable`; worker command line (which names the pool) |
 | `read_file`, `tail_file`, `list_dir` | files, with the SSM documents' path checks plus a no-reparse-point walk; UTF-16 text is decoded and marked | paths outside `windows_paths` |
 
-`incident_snapshot` stays on the SSM documents. A Windows host with `transport: agent`
-(no SSM) refuses it with the reason.
+`incident_snapshot` runs on the agent too, under the same rules as on Linux: the host's
+own `incident_mode` must allow it, and the per-call certificate must carry the server's
+incident grant for this tool and reason, unexpired. It runs every tool above once, in
+full, reads nine event channels for the window (Security, System, Application,
+PowerShell, Task Scheduler, Defender, the two Remote Desktop channels, WMI activity) and
+lists files changed in the window under fixed folders (Windows\Temp, ProgramData, Users,
+inetpub, the task folders, PerfLogs, drivers, wbem), metadata plus a SHA-256 for files the
+path policy lets the agent read. Links and junctions are never followed. As on Linux,
+sections are stored as read (only the summary comes back, through the server's
+redaction); the SSM document masks credentials on the host because its output is read
+back inline. The archive is the Linux one: `SUMMARY.txt`
+first, a section per file, `MANIFEST.sha256` last, sent straight to the evidence bucket
+through presigned, checksummed parts; only the summary comes back. What the account
+cannot read is counted in the summary: the SSM document, which runs as SYSTEM, reads it.
+`memory_capture` stays Linux-only.
 
 What the account cannot read is reported as a row, never dropped, so "no persistence
 found" and "could not look" are told apart.
@@ -239,10 +253,19 @@ service SID itself.
 token, which the agent's account is by design, so the installer grants
 `NT SERVICE\ssh-mcp-agent` read on `%windir%\System32\Tasks` and `scheduled_tasks` parses
 those files. They hold actions, triggers, principal, author (`created_by`, a name the
-redactor leaves alone) and registration date, but no run history: the output says so in
-its first line. Use `event_log` on `Microsoft-Windows-TaskScheduler/Operational` (when
-enabled) or Security 4698 (task created) for when a task ran or appeared. `-NoTaskRead`
+redactor leaves alone) and registration date, but no run history. That comes from
+`Microsoft-Windows-TaskScheduler/Operational` when the host keeps it (Task Scheduler,
+"Enable All Tasks History"): the newest start (100, 129) and action result (201) per task,
+and `task_registered`, `task_updated` and `task_deleted` rows (106, 140, 141). A deleted
+task leaves no file, only that event. The header says how far back the channel goes, or
+that it is empty. Security 4698 (task created) is another source. `-NoTaskRead`
 leaves the grant out; the uninstaller removes it.
+
+**WMI subscriptions.** Every signed-in account may read `ROOT\subscription` (Enable
+Account), but WMI refuses a write-restricted token unless the namespace also names its
+service SID. The installer adds one Enable Account entry for `NT SERVICE\ssh-mcp-agent`
+there, nothing else; `-NoWMIRead` leaves it out and the uninstaller removes it. Without
+it `autoruns` reports the subscriptions `unreadable` with that reason.
 
 **IIS configuration.** When IIS is installed, the installer grants the account read on
 `%windir%\System32\inetsrv\config`. Secrets there are encrypted with a key only

@@ -44,9 +44,10 @@ sequenceDiagram
 
 Small reports (`net_connections`, `proc_detail`, `persistence`) come back
 as text through the normal output pipeline. Archives and memory images go
-only to the evidence sink. On Windows, `incident_snapshot` is the fixed
-SSM document `ssh-mcp-win-snapshot`, whose output the SSM Agent writes to
-the S3 sink.
+only to the evidence sink. On Windows, `incident_snapshot` is collected by
+the check-in agent when it is on the route (the same archive layout,
+uploaded the same way); otherwise it is the fixed SSM document
+`ssh-mcp-win-snapshot`, whose output the SSM Agent writes to the S3 sink.
 
 ## Two routes to a host
 

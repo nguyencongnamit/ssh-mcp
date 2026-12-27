@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -26,6 +27,20 @@ const taskXML = `<?xml version="1.0" encoding="UTF-16"?>
     <ComHandler><ClassId>{0f87369f-a4e5-4cfc-bd3e-73e6154572dd}</ClassId><Data>x</Data></ComHandler>
   </Actions>
 </Task>`
+
+const wmiConsumer = `
+instance of CommandLineEventConsumer
+{
+	CommandLineTemplate = "powershell -w hidden -c \"iex(gc C:\\ProgramData\\x.ps1)\"";
+	CreatorSID = {1, 5, 0, 0};
+	Name = "Updater";
+};
+`
+
+func (richSys) WMISubscriptions() ([]WinWMIObject, error) {
+	return []WinWMIObject{{Text: wmiConsumer}, {Text: "\ninstance of __EventFilter\n{\n\tName = \"f\";\n\tQuery = \"SELECT * FROM __InstanceModificationEvent WITHIN 60\";\n};\n"}, {Err: "Access denied"}},
+		errors.New("__FilterToConsumerBinding: Access denied")
+}
 
 func (richSys) Tasks() ([]WinTask, error) {
 	t0 := time.Date(2026, 12, 25, 8, 30, 0, 0, time.UTC)
@@ -138,7 +153,7 @@ func TestExplicitMachineKey(t *testing.T) {
 }
 
 func TestTasksUnreadable(t *testing.T) {
-	out := formatTasks(nil, errors.New("Access is denied."), "", false, 0)
+	out := formatTasks(nil, errors.New("Access is denied."), "", false, nil, 0)
 	if !strings.Contains(out, `"kind":"unreadable","what":"Task Scheduler","error":"Access is denied."`) {
 		t.Errorf("%s", out)
 	}
@@ -178,7 +193,7 @@ func TestTasksFromFiles(t *testing.T) {
 		"Microsoft/Windows/Protected": {Data: []byte(`<Task/>`)},
 	}}
 	ts := tasksFromFiles(src, `C:\T`)
-	out := formatTasks(ts, nil, "# note", true, 0)
+	out := formatTasks(ts, nil, "# note", true, nil, 0)
 	for _, w := range []string{"# note\n",
 		`{"path":"\\Microsoft\\Windows\\Off","state":"Disabled","hidden":false,"actions":["x.exe"],"triggers":[]}`,
 		`{"path":"\\Microsoft\\Windows\\Protected","unreadable":"definition: permission denied"}`,
@@ -187,5 +202,69 @@ func TestTasksFromFiles(t *testing.T) {
 		if !strings.Contains(out, w) {
 			t.Errorf("missing %q in:\n%s", w, out)
 		}
+	}
+}
+
+type taskEvents struct {
+	evs []WinEventRaw
+	err error
+}
+
+func (t taskEvents) LogInfo(string) WinLogInfo { return WinLogInfo{Records: 7} }
+func (t taskEvents) Events(q WinEventQuery) ([]WinEventRaw, error) {
+	if q.Channel != taskChannel || q.XPath != "*[System[(EventID=100 or EventID=106 or EventID=129 or EventID=140 or EventID=141 or EventID=201)]]" {
+		return nil, errors.New("unexpected query " + q.Channel + " " + q.XPath)
+	}
+	return t.evs, t.err
+}
+
+func taskEv(id int, tm string, data ...string) WinEventRaw {
+	x := fmt.Sprintf("<Event><System><Provider Name='Microsoft-Windows-TaskScheduler'/><EventID>%d</EventID><TimeCreated SystemTime='%s'/></System><EventData>", id, tm)
+	for i := 0; i+1 < len(data); i += 2 {
+		x += fmt.Sprintf("<Data Name='%s'>%s</Data>", data[i], data[i+1])
+	}
+	return WinEventRaw{XML: x + "</EventData></Event>"}
+}
+
+func TestTaskHistory(t *testing.T) {
+	ev := taskEvents{evs: []WinEventRaw{ // newest first
+		taskEv(141, "2026-12-25T10:00:00Z", "TaskName", `\Cleanup`, "UserName", `LAB\alice`),
+		taskEv(201, "2026-12-25T09:01:00Z", "TaskName", `\Updater`, "ResultCode", "2147942402"),
+		taskEv(100, "2026-12-25T09:00:00Z", "TaskName", `\Updater`, "UserContext", `NT AUTHORITY\SYSTEM`),
+		taskEv(201, "2026-12-24T09:01:00Z", "TaskName", `\Updater`, "ResultCode", "0"),
+		taskEv(100, "2026-12-24T09:00:00Z", "TaskName", `\Updater`),
+		taskEv(106, "2026-12-24T08:00:00Z", "TaskName", `\Updater`, "UserContext", `LAB\alice`),
+		taskEv(106, "2026-12-24T07:00:00Z", "TaskName", `\Microsoft\Windows\X`, "UserContext", "S-1-5-18"),
+	}}
+	h := readTaskHistory(ev)
+	files := []WinTask{{Path: `\Updater`, State: "Enabled", XML: taskXML}, {Path: `\Quiet`, State: "Enabled"}}
+	out := formatTasks(files, nil, "# from files", false, h, 0)
+	for _, want := range []string{
+		"# from files\n# run history from Microsoft-Windows-TaskScheduler/Operational: 7 events back to 2026-12-24T07:00:00Z",
+		`"last_run":"2026-12-25T09:00:00Z","last_result":2147942402`,
+		`{"path":"\\Quiet","state":"Enabled"}`,
+		`{"kind":"task_deleted","path":"\\Cleanup","time":"2026-12-25T10:00:00Z","by":"LAB\\alice"}`,
+		`{"kind":"task_registered","path":"\\Updater","time":"2026-12-24T08:00:00Z","by":"LAB\\alice"}`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `\\Microsoft\\Windows\\X`) {
+		t.Errorf("Microsoft task changes follow IncludeMicrosoft: %s", out)
+	}
+	if !strings.Contains(formatTasks(files, nil, "# n", true, h, 0), `"path":"\\Microsoft\\Windows\\X"`) {
+		t.Error("IncludeMicrosoft lists Microsoft task changes")
+	}
+	// The Task Scheduler's own answer wins over the event channel.
+	com := []WinTask{{Path: `\Updater`, State: "Ready", LastRun: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC), HasResult: true}}
+	if out := formatTasks(com, nil, "", false, h, 0); !strings.Contains(out, `"last_run":"2026-12-26T00:00:00Z","last_result":0`) {
+		t.Errorf("COM values: %s", out)
+	}
+	if h := readTaskHistory(taskEvents{}); !strings.Contains(h.note, "task history is off on this host, or was cleared); the channel holds 7 records") {
+		t.Errorf("empty: %q", h.note)
+	}
+	if h := readTaskHistory(taskEvents{err: errors.New("Access is denied.")}); !strings.Contains(h.note, "is unreadable (Access is denied.)") {
+		t.Errorf("error: %q", h.note)
 	}
 }

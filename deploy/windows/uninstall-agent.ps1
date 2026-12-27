@@ -1,10 +1,32 @@
 <#
 .SYNOPSIS
 Removes the ssh-mcp check-in agent: service, binary, configuration, state,
-firewall rule, Event Log Readers membership. Revoke the agent on the server too. NEEDS MANUAL TEST.
+firewall rule, Event Log Readers membership, read grants (task files, IIS
+configuration, WMI subscriptions). Revoke the agent on the server too. NEEDS MANUAL TEST.
 #>
+# WMI subscriptions (autoruns): one Enable Account (read) entry for the
+# service SID on root\subscription. Authenticated Users already have it, but
+# a write-restricted token must also match its own service SID.
+function Set-WmiSubscriptionRead([string] $sid, [bool] $on) {
+  $ss = [wmiclass]'\\.\root\subscription:__SystemSecurity'
+  $h = [wmiclass]'\\.\root\cimv2:Win32_SecurityDescriptorHelper'
+  $sddl = $h.BinarySDToSDDL($ss.GetSD().SD).SDDL
+  $ace = "(A;;CC;;;$sid)"
+  $new = $sddl.Replace($ace, '')
+  if ($on) { $new = $new -replace '^(O:[^G]*G:[^D]*D:[^(]*)', "`$1$ace" }
+  if ($new -ne $sddl) {
+    $r = $ss.SetSD($h.SDDLToBinarySD($new).BinarySD).ReturnValue
+    if ($r -ne 0) { throw "could not set the security of root\subscription: $r" }
+  }
+}
 $ErrorActionPreference = 'Continue'
 $name = 'ssh-mcp-agent'
+# The service SID is derived from the name: it can be removed after the
+# service is gone.
+try {
+  $sid = (New-Object System.Security.Principal.NTAccount("NT SERVICE\$name")).Translate([System.Security.Principal.SecurityIdentifier]).Value
+  Set-WmiSubscriptionRead $sid $false
+} catch { Write-Warning "WMI read grant: $_" }
 if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
   Stop-Service $name -ErrorAction SilentlyContinue
   & sc.exe delete $name | Out-Null

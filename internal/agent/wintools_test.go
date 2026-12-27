@@ -253,7 +253,8 @@ func TestWinTools(t *testing.T) {
 	has(out, `"kind":"registry","where":"machine","key":"HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run","name":"Updater"`,
 		`"kind":"unreadable","where":"user S-1-5-21-1-1001"`, `"name":"Shell","type":"sz","value":"explorer.exe"`,
 		`"where":"ifeo"`, `"name":"Debugger"`, `"kind":"startup_folder","path":"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp\\evil.lnk"`,
-		`"kind":"unreadable","where":"startup_folder","path":"C:\\Users\\alice\\AppData`, `"kind":"not_collected","what":"WMI event subscriptions"`,
+		`"kind":"unreadable","where":"startup_folder","path":"C:\\Users\\alice\\AppData`, `{"kind":"wmi","class":"CommandLineEventConsumer","Name":"Updater","CommandLineTemplate":"powershell -w hidden -c \"iex(gc C:\\ProgramData\\x.ps1)\"","CreatorSID":"{1, 5, 0, 0}"}`,
+		`"Query":"SELECT * FROM __InstanceModificationEvent WITHIN 60"`, `"kind":"unreadable","where":"wmi","key":"ROOT\\subscription","error":"__FilterToConsumerBinding: Access denied"`,
 		`"kind":"service","name":"updater"`)
 	for _, no := range []string{"DefaultUserName", "desktop.ini", "_Classes", `"name":"Spooler"`, "Public"} {
 		if strings.Contains(out, no) {
@@ -329,7 +330,7 @@ func TestWinFieldNamesSurviveRedaction(t *testing.T) {
 	tasks, _ := richSys{}.Tasks()
 	for name, out := range map[string]string{
 		"accounts": formatAccounts(richSys{}, 0),
-		"tasks":    formatTasks(tasks, nil, "", true, 0),
+		"tasks":    formatTasks(tasks, nil, "", true, nil, 0),
 		"iis":      formatIIS(richSys{}, richSys{}.Env, nil, nil, 0),
 	} {
 		got, n := redact.Default().Redact(out)

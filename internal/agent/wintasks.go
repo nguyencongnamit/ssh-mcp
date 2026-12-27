@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"regexp"
@@ -121,7 +122,7 @@ func parseTask(x string) (taskDef, error) {
 	return d, nil
 }
 
-func formatTasks(tasks []WinTask, err error, note string, includeMS bool, offset int) string {
+func formatTasks(tasks []WinTask, err error, note string, includeMS bool, h *taskHistory, offset int) string {
 	var o winOut
 	if err != nil {
 		o.row(WinRow{{"kind", "unreadable"}, {"what", "Task Scheduler"}, {"error", err.Error()}})
@@ -129,6 +130,9 @@ func formatTasks(tasks []WinTask, err error, note string, includeMS bool, offset
 	}
 	if note != "" {
 		o.line(note)
+		if h != nil {
+			o.line(h.note)
+		}
 	} else {
 		o.line("# tasks whose security does not let the agent's account read them are not listed; the SSM document (SYSTEM) lists every task")
 	}
@@ -155,10 +159,121 @@ func formatTasks(tasks []WinTask, err error, note string, includeMS bool, offset
 		if t.HasResult {
 			res = t.LastResult
 		}
-		row = append(row, WinRow{{"last_run", utc(t.LastRun)}, {"last_result", res}, {"next_run", utc(t.NextRun)}, {"unreadable", t.Err}}...)
+		lastRun := utc(t.LastRun)
+		if h != nil && t.LastRun.IsZero() && !t.HasResult {
+			if r, ok := h.runs[strings.ToLower(t.Path)]; ok {
+				lastRun, res = r.last, r.result
+			}
+		}
+		row = append(row, WinRow{{"last_run", lastRun}, {"last_result", res}, {"next_run", utc(t.NextRun)}, {"unreadable", t.Err}}...)
 		o.row(row)
 	}
+	if h != nil {
+		for _, r := range h.changes {
+			if includeMS || !strings.HasPrefix(strings.ToLower(r.task), `\microsoft\`) {
+				o.row(WinRow{{"kind", "task_" + r.what}, {"path", r.task}, {"time", r.time}, {"by", r.by}})
+			}
+		}
+	}
 	return o.page(offset)
+}
+
+// taskChannel holds task history when the host keeps it ("Enable All
+// Tasks History" in Task Scheduler; off by default on most editions).
+const taskChannel = "Microsoft-Windows-TaskScheduler/Operational"
+
+// maxTaskEvents bounds the history read.
+const maxTaskEvents = 5000
+
+type taskRun struct{ last, result any }
+
+type taskChange struct{ task, what, time, by string }
+
+// taskHistory is what the Task Scheduler's event channel says about runs
+// (100 started, 129 process created, 201 action completed with its result
+// code) and about tasks registered (106), updated (140) and deleted (141):
+// a deleted task leaves no file, only this.
+type taskHistory struct {
+	runs    map[string]taskRun
+	changes []taskChange
+	note    string
+}
+
+func readTaskHistory(ev WinEvents) *taskHistory {
+	h := &taskHistory{runs: map[string]taskRun{}}
+	info := ev.LogInfo(taskChannel)
+	evs, err := ev.Events(WinEventQuery{Channel: taskChannel, XPath: eventXPath("100,106,129,140,141,201", "", ""), Max: maxTaskEvents})
+	switch {
+	case err != nil:
+		h.note = "# run history: " + taskChannel + " is unreadable (" + err.Error() + ")"
+		return h
+	case len(evs) == 0:
+		h.note = "# run history: " + taskChannel + " has no task events (task history is off on this host, or was cleared)"
+		if info.Err == "" {
+			h.note += fmt.Sprintf("; the channel holds %d records", info.Records)
+		}
+		return h
+	}
+	oldest := ""
+	for _, e := range evs { // newest first
+		row, err := eventRow(e)
+		if err != nil {
+			continue
+		}
+		var id int
+		var tm string
+		data := map[string]string{}
+		for _, kv := range row {
+			switch kv.K {
+			case "id":
+				id, _ = kv.V.(int)
+			case "time":
+				tm, _ = kv.V.(string)
+			case "data":
+				if d, ok := kv.V.(WinRow); ok {
+					for _, x := range d {
+						data[x.K], _ = x.V.(string)
+					}
+				}
+			}
+		}
+		name := data["TaskName"]
+		if name == "" {
+			continue
+		}
+		oldest = tm
+		key := strings.ToLower(name)
+		r := h.runs[key]
+		switch id {
+		case 100, 129:
+			if r.last == nil {
+				r.last = tm
+			}
+		case 201:
+			if r.result == nil {
+				// A number, as the Task Scheduler reports it.
+				if n, err := strconv.ParseUint(data["ResultCode"], 0, 32); err == nil {
+					r.result = uint32(n)
+				} else {
+					r.result = data["ResultCode"]
+				}
+			}
+		case 106:
+			h.changes = append(h.changes, taskChange{name, "registered", tm, data["UserContext"]})
+		case 140:
+			h.changes = append(h.changes, taskChange{name, "updated", tm, data["UserName"]})
+		case 141:
+			h.changes = append(h.changes, taskChange{name, "deleted", tm, data["UserName"]})
+		}
+		if r.last != nil || r.result != nil {
+			h.runs[key] = r
+		}
+	}
+	h.note = fmt.Sprintf("# run history from %s: %d events back to %s (last_run and last_result are the newest seen there; task_registered, task_updated and task_deleted rows follow the tasks)", taskChannel, len(evs), oldest)
+	if len(evs) >= maxTaskEvents {
+		h.note += fmt.Sprintf("; capped at %d events", maxTaskEvents)
+	}
+	return h
 }
 
 // --- IIS ----------------------------------------------------------------

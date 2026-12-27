@@ -43,6 +43,7 @@ func (fakeWinSys) Sessions() ([]WinSession, error)             { return nil, nil
 func (fakeWinSys) Tasks() ([]WinTask, error)                   { return nil, nil }
 func (fakeWinSys) ReadFileMax(string, int64) ([]byte, error)   { return nil, os.ErrNotExist }
 func (fakeWinSys) StatFile(string) (fs.FileInfo, error)        { return nil, os.ErrNotExist }
+func (fakeWinSys) WMISubscriptions() ([]WinWMIObject, error)   { return nil, nil }
 
 // winBed maps C:\ to a temporary directory.
 func winBed(t *testing.T) (*WinExecutor, *ca.CA, *ca.CA, string) {

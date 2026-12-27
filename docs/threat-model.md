@@ -100,13 +100,18 @@ With the check-in agent, a Windows host is read by a service under its own
 virtual account instead: no `SYSTEM`, a restricted (write-restricted) service
 SID, one privilege, Win32 and COM read calls only, no process started. What
 that account cannot open is reported as `unreadable`. By default the installer
-widens what it may read in three places, each with an opt-out: Event Log
+widens what it may read in four places, each with an opt-out: Event Log
 Readers gives it the Security log (logon names, source addresses;
 `-NoEventLogReaders`); a read grant on `System32\Tasks` gives it every task
 definition Windows does not protect (`-NoTaskRead`); and, on IIS hosts, a read
 grant on `inetsrv\config` gives it the IIS configuration, whose secrets stay
-encrypted with a key it cannot use (`-NoIISConfig`). None of these is a write
-right.
+encrypted with a key it cannot use (`-NoIISConfig`); and an Enable Account entry
+on the WMI namespace `ROOT\subscription` lets it list event subscriptions, which
+every signed-in account may already read (`-NoWMIRead`). None of these is a write
+right. `incident_snapshot` on the agent reads only what the same account reads,
+needs both the host's `-IncidentMode` and the server's signed grant (the check
+is the Linux root helper's), and its archive goes to the evidence bucket, never
+through the server.
 
 ## Check-in agent
 

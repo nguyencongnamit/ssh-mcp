@@ -15,10 +15,10 @@ import (
 )
 
 // Scheduled tasks come from the Task Scheduler service through its COM
-// interface (ITaskService), because the task files (System32\Tasks) and
-// the TaskCache registry keys are readable by administrators and SYSTEM
-// only. The service applies each task's own security descriptor: the
-// agent sees the tasks its account may read, and the output says so.
+// interface (ITaskService), which applies each task's own security
+// descriptor. The service refuses write-restricted tokens such as the
+// agent's service account: the executor then reads the task files, which
+// the installer lets the agent read (winexec.go).
 //
 // Only the read methods below are ever called. The vtable slots are the
 // ones in taskschd.h (IUnknown 0-2, IDispatch 3-6, then the interface's
@@ -95,7 +95,7 @@ type variant struct {
 	_pad int64
 }
 
-var errNilCOM = errors.New("Task Scheduler returned no object")
+var errNilCOM = errors.New("COM returned no object")
 
 func (o *comObj) bstr(slot int) (string, error) {
 	if o == nil {

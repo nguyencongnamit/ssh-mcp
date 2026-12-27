@@ -159,10 +159,12 @@ func TestChooseToolWindows(t *testing.T) {
 		errLike  string
 	}{
 		{winSSM, protocol.ToolReadFile, true, ""},
-		{winSSM, protocol.ToolIncidentSnapshot, false, ""}, // SSM documents
+		{winSSM, protocol.ToolIncidentSnapshot, true, ""},
+		{winSSM, protocol.ToolJournal, false, ""}, // not on the agent: SSM documents
 		{winSSM, protocol.ToolScheduledTasks, true, ""},
 		{winAgent, protocol.ToolPS, true, ""},
-		{winAgent, protocol.ToolIncidentSnapshot, false, "not on the Windows agent"},
+		{winAgent, protocol.ToolIncidentSnapshot, true, ""},
+		{winAgent, protocol.ToolJournal, false, "not on the Windows agent"},
 		{never, protocol.ToolPS, false, "never checked in"},
 		{noAgent, protocol.ToolPS, false, ""},
 	}

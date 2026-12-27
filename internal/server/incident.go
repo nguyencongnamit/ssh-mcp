@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/nguyencongnamit/ssh-mcp/internal/ca"
 	"github.com/nguyencongnamit/ssh-mcp/internal/evidence"
 	"github.com/nguyencongnamit/ssh-mcp/internal/inventory"
 	"github.com/nguyencongnamit/ssh-mcp/internal/protocol"
@@ -76,15 +77,25 @@ func (s *Server) incidentSnapshot(ctx context.Context, req *mcp.CallToolRequest,
 	if s.Evidence == nil {
 		return s.refuse(ctx, cc, "no evidence sink is configured on this server (evidence: in the config)"), nil, nil
 	}
+	g, _ := json.Marshal(protocol.Grant{Tool: tool, Reason: a.Reason, Until: inc.Until.Unix(), Call: cc.callID})
+	ext := map[string]string{protocol.IncidentExtension: string(g)}
 	if cc.host.IsWindows() {
-		return s.windowsSnapshot(ctx, cc, a, inc.Ticket), nil, nil
+		// A Windows host with its check-in agent on the route collects the
+		// snapshot itself; otherwise the SSM document does.
+		ae, agent := s.Live.(AgentEvidencer)
+		if !agent || !ae.UsesAgent(ctx, cc.host) {
+			return s.windowsSnapshot(ctx, cc, a, inc.Ticket), nil, nil
+		}
+		winPaths, jerr := json.Marshal(s.policy().WindowsPaths)
+		if jerr != nil {
+			return s.fail(ctx, cc, jerr), nil, nil
+		}
+		ext[ca.WinPathsExtension] = string(winPaths)
 	}
 	se, _ := s.Live.(StreamExecer)
 	if _, agent := s.Live.(AgentEvidencer); se == nil && !agent {
 		return s.refuse(ctx, cc, "this server cannot receive evidence streams"), nil, nil
 	}
-	g, _ := json.Marshal(protocol.Grant{Tool: tool, Reason: a.Reason, Until: inc.Until.Unix(), Call: cc.callID})
-	ext := map[string]string{protocol.IncidentExtension: string(g)}
 	norm2, _ := json.Marshal(a)
 	res, err := s.receive(ctx, cc, se, protocol.Request{Tool: tool, Args: norm2}, ext, snapshotTimeout, protocol.MaxSnapshotBytes, true, "tar.gz")
 	if err != nil {

@@ -33,11 +33,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/nguyencongnamit/ssh-mcp/internal/helper"
@@ -175,12 +173,6 @@ func (r *Reporter) check(line []byte) (*protocol.RootRequest, any, error) {
 	if !ok {
 		return nil, nil, refuse("%s needs incident mode: the certificate carries no incident grant", req.Tool)
 	}
-	var g protocol.Grant
-	dec := json.NewDecoder(strings.NewReader(js))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&g); err != nil {
-		return nil, nil, refuse("incident grant: %v", err)
-	}
 	var reason string
 	switch a := args.(type) {
 	case *protocol.SnapshotArgs:
@@ -188,17 +180,8 @@ func (r *Reporter) check(line []byte) (*protocol.RootRequest, any, error) {
 	case *protocol.MemoryArgs:
 		reason = a.Reason
 	}
-	switch {
-	case g.Tool != req.Tool:
-		return nil, nil, refuse("incident grant is for %q, not %q", g.Tool, req.Tool)
-	case g.Reason != reason:
-		return nil, nil, refuse("incident grant reason does not match the request")
-	case g.Call <= 0:
-		return nil, nil, refuse("incident grant has no audit call ID")
-	case !r.now().Before(time.Unix(g.Until, 0)):
-		return nil, nil, refuse("incident mode for this host expired at %s", time.Unix(g.Until, 0).UTC().Format(time.RFC3339))
-	case req.Tool == protocol.ToolMemoryCapture && g.Approver == "":
-		return nil, nil, refuse("memory_capture needs a second person's approval")
+	if _, err := protocol.CheckGrant(js, req.Tool, reason, r.now()); err != nil {
+		return nil, nil, refuse("%v", err)
 	}
 	return req, args, nil
 }

@@ -9,8 +9,9 @@ with a restricted service SID and only SeChangeNotifyPrivilege. Its
 configuration (the host's floor) is writable only by Administrators and
 SYSTEM; its state directory only by the service. An inbound firewall rule
 blocks the binary outright. The Windows agent runs the Windows tools in Go
-through Win32 and COM calls (see docs/agent.md): no PowerShell, no WMI, no
-process is started. incident_snapshot stays on the SSM document route.
+through Win32 and COM calls (see docs/agent.md): no PowerShell, no process is
+started, WMI only for three fixed subscription queries. incident_snapshot runs
+only when -IncidentMode allows it.
 
 The account is added to the built-in Event Log Readers group (by SID,
 S-1-5-32-573), so event_log can read the Security channel (logons,
@@ -29,6 +30,16 @@ bindings, paths and app pools. Secrets there are encrypted with a key only
 Administrators and SYSTEM can use, and the agent never prints a password
 attribute. -NoIISConfig leaves the grant out. Install IIS first, or run the
 installer again after.
+
+The account gets read (Enable Account) on the WMI namespace
+root\subscription, so autoruns lists WMI event subscriptions: every signed-in
+account has it already, but the agent's write-restricted token needs an
+entry for its own service SID. -NoWMIRead leaves it out (and removes one an
+earlier install made).
+
+-IncidentMode lets this host run incident_snapshot when the server's
+incident mode grants it (the host's floor wins: without the switch the
+agent refuses). Off by default, as on Linux.
 
 Tested on Windows 11 (ARM64); NEEDS MANUAL TEST on Windows Server.
 
@@ -50,7 +61,9 @@ param(
   [ValidateSet('auto', 'ec2', 'none')] [string] $Identity = 'auto',
   [switch] $NoEventLogReaders,
   [switch] $NoTaskRead,
-  [switch] $NoIISConfig
+  [switch] $NoIISConfig,
+  [switch] $NoWMIRead,
+  [switch] $IncidentMode
 )
 $ErrorActionPreference = 'Stop'
 $name = 'ssh-mcp-agent'
@@ -101,6 +114,22 @@ if ($LASTEXITCODE -ne 0) { throw "sc.exe config $name failed" }
 & sc.exe failure $name reset= 86400 actions= restart/15000/restart/60000// | Out-Null
 & sc.exe failureflag $name 0 | Out-Null
 
+# WMI subscriptions (autoruns): one Enable Account (read) entry for the
+# service SID on root\subscription. Authenticated Users already have it, but
+# a write-restricted token must also match its own service SID.
+function Set-WmiSubscriptionRead([string] $sid, [bool] $on) {
+  $ss = [wmiclass]'\\.\root\subscription:__SystemSecurity'
+  $h = [wmiclass]'\\.\root\cimv2:Win32_SecurityDescriptorHelper'
+  $sddl = $h.BinarySDToSDDL($ss.GetSD().SD).SDDL
+  $ace = "(A;;CC;;;$sid)"
+  $new = $sddl.Replace($ace, '')
+  if ($on) { $new = $new -replace '^(O:[^G]*G:[^D]*D:[^(]*)', "`$1$ace" }
+  if ($new -ne $sddl) {
+    $r = $ss.SetSD($h.SDDLToBinarySD($new).BinarySD).ReturnValue
+    if ($r -ne 0) { throw "could not set the security of root\subscription: $r" }
+  }
+}
+
 # Event Log Readers by SID: the group's name depends on the language.
 $elr = Get-LocalGroup -SID 'S-1-5-32-573'
 if ($NoEventLogReaders) {
@@ -132,6 +161,9 @@ if (Test-Path -LiteralPath (Join-Path $iis 'applicationHost.config')) {
   }
 }
 $ErrorActionPreference = $eap
+$sid = (New-Object System.Security.Principal.NTAccount($account)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+if (-not $NoWMIRead) { Write-Host "==> $account reads WMI event subscriptions (root\subscription)" }
+Set-WmiSubscriptionRead $sid (-not $NoWMIRead)
 if (-not $NoTaskRead -and -not ((& icacls $tasks) -match [regex]::Escape($account))) { throw "could not grant read on $tasks" }
 
 Write-Host '==> configuration (Administrators and SYSTEM write; the service reads)'
@@ -141,7 +173,7 @@ Copy-Item -LiteralPath $ServerCaFile -Destination (Join-Path $conf 'agent-ca.pem
 Copy-Item -LiteralPath $SshCaFile -Destination (Join-Path $conf 'ssh-mcp-ca.pub') -Force
 $cfg = [ordered]@{
   server = $ServerUrl; server_ca = (Join-Path $conf 'agent-ca.pem'); host = $HostId; state_dir = $state
-  identity = $Identity; incident_mode = $false; memory_capture = $false; journal = @{ enabled = $false }
+  identity = $Identity; incident_mode = [bool]$IncidentMode; memory_capture = $false; journal = @{ enabled = $false }
 }
 if ($Proxy) { $cfg.proxy = $Proxy }
 $cfg | ConvertTo-Json | Set-Content -Encoding ascii -LiteralPath (Join-Path $conf 'agent.json')

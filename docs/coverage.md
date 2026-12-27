@@ -48,20 +48,20 @@ heartbeat, diffed in the console) and a **silence alert** for hosts that stop ch
 | `listening_ports` | ✓ | ✓ listening and established, with owning process | SSM-doc-root / agent service account |
 | `services` | ✓ | ✓ | SSM-doc-root / agent service account |
 | `event_log` | ✓ | ✓ Security with Event Log Readers (installer default) | SSM-doc-root / agent service account |
-| `autoruns` | ✓ | ✓ without WMI subscriptions; other users' hives `unreadable` | SSM-doc-root / agent service account |
+| `autoruns` | ✓ | ✓ with WMI subscriptions; other users' hives `unreadable` | SSM-doc-root / agent service account |
 | `local_accounts` | ✓ | ✓ users and privileged groups; sessions refused to the account | SSM-doc-root / agent service account |
 | `defender_status` | ✓ | ✓ settings and detections; exclusions `unreadable` (SYSTEM only) | SSM-doc-root / agent service account |
-| `scheduled_tasks` | ✓ | ✓ from the task files (installer grant): no run history; protected files `unreadable` | SSM-doc-root / agent service account |
+| `scheduled_tasks` | ✓ | ✓ from the task files (installer grant), last run and result from the task history channel when the host keeps it; protected files `unreadable` | SSM-doc-root / agent service account |
 | `iis_overview` | ✓ | ✓ with the installer's read grant on the IIS configuration; worker command line `unreadable` | SSM-doc-root / agent service account |
-| `incident_snapshot` | ✓ | ✗ | SSM-doc-root |
+| `incident_snapshot` | ✓ | ✓ every agent tool, nine event channels and changed files, to the evidence bucket; what the account cannot read is counted in the summary | SSM-doc-root / agent service account |
 | `net_connections`, `proc_detail`, `persistence` | ✗ (Linux tools: use `listening_ports`, `ps`, `autoruns`) | ✗ | — |
 | `memory_capture` | ✗ | ✗ | — |
 
-The route is chosen per call: the agent tools go to a checking-in agent, the rest to
-`ssm_doc`. A Windows host with `transport: agent` (no SSM, for example on-premises) has
-only the agent tools; the others are refused with the reason. The SSM route runs as
-SYSTEM and so reads what the agent's account cannot (other users' hives, Defender
-exclusions, WMI); where a host has both, pick the route per call with that in mind.
+The route is chosen per call: every Windows tool goes to a checking-in agent, by the
+host's route order. A Windows host with `transport: agent` (no SSM, for example
+on-premises) has only the agent. The SSM route runs as SYSTEM and so reads what the
+agent's account cannot (other users' hives, Defender exclusions, other accounts' command
+lines); where a host has both, pin the route for the host with that in mind.
 
 ## Forensic hosts
 
