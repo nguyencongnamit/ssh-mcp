@@ -58,7 +58,7 @@ param(
   [Parameter(Mandatory)] [string] $HostId,
   [string] $JoinToken = '',
   [string] $Proxy = '',
-  [ValidateSet('auto', 'ec2', 'none')] [string] $Identity = 'auto',
+  [ValidateSet('auto', 'ec2', 'gcp', 'none')] [string] $Identity = 'auto',
   [switch] $NoEventLogReaders,
   [switch] $NoTaskRead,
   [switch] $NoIISConfig,

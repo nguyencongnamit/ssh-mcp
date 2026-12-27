@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -99,11 +100,23 @@ func run(args []string) (int, error) {
 
 func runAgent(ctx context.Context, cfg *agent.Config, raw []byte, log *slog.Logger) (int, error) {
 	a := &agent.Agent{Cfg: cfg, ConfigRaw: raw, Exec: newExecutor(cfg), Log: log}
+	// A Compute Engine token's audience is the server URL the agent uses.
+	gcp := func(ctx context.Context) *agentproto.Identity {
+		return cloudid.FetchGCP(ctx, strings.TrimSuffix(cfg.Server, "/"))
+	}
 	switch cfg.Identity {
 	case "ec2":
 		a.IdentityFn = cloudid.FetchEC2
+	case "gcp":
+		a.IdentityFn = gcp
 	case "auto":
-		a.IdentityFn = cloudid.FetchEC2 // nil when there is no metadata service
+		// Each returns nil when its metadata service is not there.
+		a.IdentityFn = func(ctx context.Context) *agentproto.Identity {
+			if id := cloudid.FetchEC2(ctx); id != nil {
+				return id
+			}
+			return gcp(ctx)
+		}
 	}
 	if cfg.Journal.Enabled {
 		j, err := agent.NewJournal(cfg)

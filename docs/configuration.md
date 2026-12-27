@@ -93,6 +93,9 @@ agents:
   require_identity: false         # true: refuse enrolment without a verified cloud identity
   ec2_identity_certs: aws-iid.pem # AWS instance identity certificates for your regions
   ec2_accounts: ["111122223333"]  # optional allowlist
+  gcp_audience: https://ssh-mcp.example.internal:8445  # Compute Engine tokens: the exact URL agents use
+  gcp_projects: [web-prod]        # optional allowlist; with it, a host ID may be the instance name
+  gcp_jwks_file: ""               # optional: Google's JWKS saved locally, for a server without that egress
   heartbeat_minutes: 5
   silent_after_minutes: 15        # alert when an agent goes quiet; -1 off; at least 2 × heartbeat
   evidence_s3: { bucket: …, prefix: agent/, region: …, kms_key_id: … }  # default: evidence.s3

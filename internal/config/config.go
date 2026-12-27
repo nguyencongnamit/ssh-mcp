@@ -123,6 +123,13 @@ type Agents struct {
 	// certificates for the regions in use; EC2Accounts limits accounts.
 	EC2IdentityCerts string   `yaml:"ec2_identity_certs"`
 	EC2Accounts      []string `yaml:"ec2_accounts"`
+	// GCPAudience turns on Compute Engine identity tokens: the exact URL
+	// agents use for this listener (their "server"). GCPProjects limits
+	// projects; GCPJWKSFile replaces Google's key endpoint for a server
+	// without that egress.
+	GCPAudience string   `yaml:"gcp_audience"`
+	GCPProjects []string `yaml:"gcp_projects"`
+	GCPJWKSFile string   `yaml:"gcp_jwks_file"`
 	// HeartbeatMinutes asks agents to check in this often (default 5).
 	HeartbeatMinutes int `yaml:"heartbeat_minutes"`
 	// EvidenceS3 is the bucket agents upload evidence to (presigned
@@ -220,7 +227,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if a := c.Agents; a != nil {
-		for _, p := range []*string{&a.CAKey, &a.CACert, &a.TaskKey, &a.EC2IdentityCerts} {
+		for _, p := range []*string{&a.CAKey, &a.CACert, &a.TaskKey, &a.EC2IdentityCerts, &a.GCPJWKSFile} {
 			abs(p)
 		}
 		if a.EvidenceS3 == nil {
@@ -240,8 +247,10 @@ func Load(path string) (*Config, error) {
 			return nil, errors.New("agents needs ca_key and ca_cert (ssh-mcp agent ca-init)")
 		case (a.TaskKey == "") == (a.TaskKMS == nil):
 			return nil, errors.New("agents: set exactly one of task_key and task_kms")
-		case a.RequireIdentity && a.EC2IdentityCerts == "":
-			return nil, errors.New("agents.require_identity needs ec2_identity_certs")
+		case a.RequireIdentity && a.EC2IdentityCerts == "" && a.GCPAudience == "":
+			return nil, errors.New("agents.require_identity needs ec2_identity_certs or gcp_audience")
+		case a.GCPAudience == "" && (len(a.GCPProjects) > 0 || a.GCPJWKSFile != ""):
+			return nil, errors.New("agents.gcp_projects and gcp_jwks_file need gcp_audience")
 		case a.HeartbeatMinutes < 0 || a.HeartbeatMinutes > 60:
 			return nil, errors.New("agents.heartbeat_minutes must be 1-60")
 		case a.SilentAfterMinutes < -1:

@@ -45,7 +45,8 @@ type Config struct {
 	MemoryCapture bool `json:"memory_capture"`
 	// Journal is the optional local evidence ring buffer.
 	Journal JournalConfig `json:"journal"`
-	// Identity is "auto" (EC2 if reachable), "ec2" or "none".
+	// Identity is "auto" (EC2, then Compute Engine, if reachable), "ec2",
+	// "gcp" or "none".
 	Identity string `json:"identity,omitempty"`
 	// Paths of the files the SSH route also uses.
 	SSHCA       string `json:"ssh_ca,omitempty"`       // default /etc/ssh/ssh-mcp-ca.pub
@@ -107,8 +108,8 @@ func (c *Config) Defaults() error {
 		return errors.New("journal.max_mb must be 1-1024")
 	case c.MemoryCapture && !c.IncidentMode:
 		return errors.New("memory_capture needs incident_mode")
-	case c.Identity != "auto" && c.Identity != "ec2" && c.Identity != "none":
-		return errors.New(`identity must be "auto", "ec2" or "none"`)
+	case c.Identity != "auto" && c.Identity != "ec2" && c.Identity != "gcp" && c.Identity != "none":
+		return errors.New(`identity must be "auto", "ec2", "gcp" or "none"`)
 	}
 	if c.Proxy != "" {
 		if p, err := url.Parse(c.Proxy); err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {

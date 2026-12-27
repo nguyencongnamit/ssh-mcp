@@ -219,12 +219,23 @@ func startAgents(ctx context.Context, cfg *config.Config, hub *agenthub.Hub, log
 	}
 	hub.Heartbeat = time.Duration(a.HeartbeatMinutes) * time.Minute
 	hub.RequireIdentity = a.RequireIdentity
+	var ids cloudid.Verifiers
 	if a.EC2IdentityCerts != "" {
 		v, err := cloudid.LoadEC2Verifier(a.EC2IdentityCerts, a.EC2Accounts)
 		if err != nil {
 			return nil, fmt.Errorf("agents.ec2_identity_certs: %w", err)
 		}
-		hub.Identity = v.Verify
+		ids.EC2 = v
+	}
+	if a.GCPAudience != "" {
+		v, err := cloudid.LoadGCPVerifier(a.GCPAudience, a.GCPProjects, a.GCPJWKSFile)
+		if err != nil {
+			return nil, fmt.Errorf("agents.gcp_audience: %w", err)
+		}
+		ids.GCP = v
+	}
+	if ids.EC2 != nil || ids.GCP != nil {
+		hub.Identity = identityCheck(ids, a.RequireIdentity)
 	}
 	if a.EvidenceS3 != nil {
 		s3, err := a.EvidenceS3.Native()
@@ -351,4 +362,20 @@ func agentRelease(sub string, rest []string) error {
 		return nil
 	}
 	return errors.New("usage: ssh-mcp agent-release keygen -out KEY | sign -key KEY -version V -platform OS/ARCH -file BIN -url URL")
+}
+
+// identityCheck verifies the kinds the server is set up for. An identity
+// of another kind (an agent in "auto" mode on a cloud this server does not
+// check) counts as none, unless identities are required.
+func identityCheck(ids cloudid.Verifiers, required bool) agenthub.IdentityVerifier {
+	return func(host string, id *agentproto.Identity) (string, error) {
+		if id == nil {
+			return "", errors.New("identity: none presented")
+		}
+		known := (id.Kind == cloudid.KindEC2 && ids.EC2 != nil) || (id.Kind == cloudid.KindGCP && ids.GCP != nil)
+		if !known && !required {
+			return "none (unverified " + id.Kind + ")", nil
+		}
+		return ids.Verify(host, id)
+	}
 }

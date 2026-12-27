@@ -43,17 +43,26 @@ which, and [docs/coverage.md](coverage.md) for what each tool can use.
    PKCS#7 signature fetched over IMDSv2. The server checks the signature against the AWS
    certificates the operator configured (`agents.ec2_identity_certs`), that `instanceId`
    equals the host ID, and the account allowlist (`agents.ec2_accounts`).
-   `require_identity: true` refuses enrolment without one.
+   On Compute Engine it is an instance identity token from the metadata server, minted for
+   the agent's own `server` URL with `format=full`. The server checks Google's RS256
+   signature (keys from Google's JWKS endpoint, cached as long as it says, or from
+   `agents.gcp_jwks_file` for a server without that egress), the issuer, that the audience
+   is `agents.gcp_audience`, that it is unexpired and at most 10 minutes old, the project
+   allowlist (`agents.gcp_projects`), and that `instance_id` is the host ID (or
+   `instance_name`, when projects are pinned). `identity: auto` tries EC2, then Compute
+   Engine. `require_identity: true` refuses enrolment without one; an identity of a kind
+   the server is not set up to check counts as none.
 4. The server returns a client certificate valid for **24 h** with the URI SAN
    `ssh-mcp-agent:host/<id>`. The agent renews at half-life over mTLS (`/v1/renew`); a
    revoked host cannot renew, and every request checks the store, so revocation is
    immediate, not at certificate expiry.
 
-**Not implemented:** GCP instance identity and TPM attestation. Hosts without an EC2
-identity enrol on the join token alone (`identity=none` in `ssh-mcp agent list`); treat the
-token like a password and keep its lifetime short. An EC2 identity document is not secret
-inside the instance: anyone with code execution on that instance can replay it, so it
-binds enrolment to *an instance*, not to *the agent*.
+**Not implemented:** TPM attestation. Hosts without a cloud identity enrol on the join
+token alone (`identity=none` in `ssh-mcp agent list`); treat the token like a password and
+keep its lifetime short. A cloud identity is not secret inside the instance: anyone with
+code execution on that instance can fetch or replay it (an EC2 document for its lifetime,
+a Compute Engine token for 10 minutes here), so it binds enrolment to *an instance*, not
+to *the agent*.
 
 ## Tasks
 

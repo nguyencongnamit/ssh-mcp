@@ -135,7 +135,7 @@ key. Its own configuration is root-owned; it refuses to run as root.
 | **The task key** alone | forged tasks the agents accept, when it can also reach them (it needs the mTLS listener: agent CA or the server) | anything outside the catalog and floor | KMS; rotate by re-enrolling. **Medium** |
 | **The agent CA key** alone | impersonate the server's listener to agents; enrol nothing (join tokens are in the store) | running tasks: tasks still need the task key | file `0600`, separate from the task key. **Low–medium** |
 | **One host** (root on it) | its own agent's client certificate, so it can poll for, and answer, that host's tasks with lies; replay its EC2 identity document | other hosts' tasks (certificate bound to host ID, checked on every request); another host's evidence key; server code paths beyond the six agent endpoints | results from a compromised host are untrusted data, as on every route. **Low** for the rest of the fleet |
-| **A join token** (leaked) | enrol as that one host until it is used or expires (≤ 24 h) | any other host | single use, short TTL, hash only stored; `require_identity` on EC2. **Low–medium** without a cloud identity |
+| **A join token** (leaked) | enrol as that one host until it is used or expires (≤ 24 h) | any other host | single use, short TTL, hash only stored; `require_identity` on EC2 or Compute Engine. **Low–medium** without a cloud identity |
 | **The network** between host and server | nothing readable (TLS 1.3, pinned CA, client certs) | — | proxies see the server name only |
 | **The release signing key** | a binary that every host pinning it installs | — | keep offline; it is not on the server. Hosts without `RELEASE_KEY_FILE` never self-update. **High impact, offline** |
 

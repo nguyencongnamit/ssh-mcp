@@ -15,7 +15,7 @@
 #   JOURNAL_HOURS=24    turn on the evidence journal ring buffer (default off)
 #   JOURNAL_MAX_MB=64   its size cap
 #   PROXY=http://proxy.internal:3128   HTTPS proxy for the agent
-#   IDENTITY=auto|ec2|none             cloud identity at enrolment (default auto)
+#   IDENTITY=auto|ec2|gcp|none         cloud identity at enrolment (default auto)
 #   UPLOAD_CA_FILE=./ca.pem            extra CA for an S3-compatible evidence store
 #   RELEASE_KEY_FILE=./release.pub     turn on self-update from releases signed by
 #                                      this key (ssh-mcp agent-release keygen)
