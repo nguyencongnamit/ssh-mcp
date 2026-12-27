@@ -326,7 +326,7 @@ false). With `RELEASE_KEY_FILE` the installer adds a root job,
 `org.ssh-mcp.agent-update`, every hour (the Linux updater; restart through
 `launchctl kickstart`). `deploy/macos/uninstall-agent.sh` removes the jobs, files and the
 user. CI runs the installer, every tool as `_sshmcpagent`, the kill switch and the
-uninstaller on GitHub's macOS 15 and 26 runners (`testbed/macos/service-check.sh`).
+uninstaller on GitHub's macOS 15 runners (arm64 and Intel) (`testbed/macos/service-check.sh`).
 
 **Not built on macOS:** the runtime evidence tools (`net_connections`, `proc_detail`,
 `persistence`, `incident_snapshot`, `memory_capture`: there is no root helper on macOS),
